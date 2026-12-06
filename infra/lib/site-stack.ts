@@ -118,6 +118,24 @@ export class SiteStack extends cdk.Stack {
       enableAcceptEncodingBrotli: true,
     });
 
+    // ページはスライドに iframe で埋め込んで使うので、X-Frame-Options や CSP の frame-ancestors は付けない。
+    // それ以外は SECURITY_HEADERS（CloudFront の管理ポリシー）と同じ考え方で付ける
+    const pageHeaders = new cloudfront.ResponseHeadersPolicy(this, 'PageHeaders', {
+      comment: 'DuckDB try page: security headers that still allow embedding in slides',
+      securityHeadersBehavior: {
+        contentTypeOptions: { override: true },
+        referrerPolicy: {
+          referrerPolicy: cloudfront.HeadersReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN,
+          override: true,
+        },
+        strictTransportSecurity: {
+          accessControlMaxAge: cdk.Duration.days(365),
+          includeSubdomains: false,
+          override: true,
+        },
+      },
+    });
+
     const distribution = new cloudfront.Distribution(this, 'Distribution', {
       comment: 'AI Builders Day 2026 DuckDB try page',
       defaultRootObject: 'index.html',
@@ -131,7 +149,7 @@ export class SiteStack extends cdk.Stack {
         origin: origins.S3BucketOrigin.withOriginAccessControl(bucket),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
         cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
-        responseHeadersPolicy: cloudfront.ResponseHeadersPolicy.SECURITY_HEADERS,
+        responseHeadersPolicy: pageHeaders,
         compress: true, // HTML・JS・CSS は CloudFront が圧縮する（wasm は前もって br にしてある）
       },
       additionalBehaviors: {

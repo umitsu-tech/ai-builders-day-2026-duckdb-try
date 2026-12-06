@@ -1,12 +1,6 @@
 {
   "datasets": [
     {
-      "id": "reinvent",
-      "file": "reinvent.parquet",
-      "label": "re:Invent 2026 の発表",
-      "source": "AWS What's New（2026-11-01 以降）"
-    },
-    {
       "id": "big",
       "file": "big.parquet",
       "label": "300 万行の乗車記録（仮のデータ）",
@@ -14,91 +8,6 @@
     }
   ],
   "queries": [
-    {
-      "id": "reinvent_peek",
-      "dataset": "reinvent",
-      "label": "中身を見る",
-      "sql": "SELECT published_at, title\nFROM 'reinvent.parquet'\nLIMIT {n};",
-      "param": {
-        "default": 5,
-        "min": 1,
-        "max": 50
-      }
-    },
-    {
-      "id": "reinvent_by_day",
-      "dataset": "reinvent",
-      "label": "日ごとの発表数",
-      "sql": "SELECT published_at::DATE AS day, count(*) AS n,\n  bar(count(*), 0, 100, 12) AS chart\nFROM 'reinvent.parquet'\nGROUP BY ALL ORDER BY day DESC\nLIMIT {n};",
-      "param": {
-        "default": 10,
-        "min": 1,
-        "max": 60
-      }
-    },
-    {
-      "id": "reinvent_top_products",
-      "dataset": "reinvent",
-      "label": "サービス別 TOP",
-      "sql": "SELECT product, count(*) AS n\nFROM (SELECT unnest(products) AS product\n      FROM 'reinvent.parquet')\nGROUP BY ALL ORDER BY n DESC\nLIMIT {n};",
-      "param": {
-        "default": 10,
-        "min": 1,
-        "max": 50
-      }
-    },
-    {
-      "id": "reinvent_on_day",
-      "dataset": "reinvent",
-      "label": "12 月 N 日の発表",
-      "sql": "SELECT strftime(published_at, '%H:%M') AS utc, title\nFROM 'reinvent.parquet'\nWHERE published_at::DATE = make_date(2026, 12, {n})\nORDER BY ALL;",
-      "param": {
-        "default": 1,
-        "min": 1,
-        "max": 31
-      }
-    },
-    {
-      "id": "reinvent_agents",
-      "dataset": "reinvent",
-      "label": "エージェント関連は何件？",
-      "sql": "SELECT\n  count(*) FILTER (title ILIKE '%agent%') AS agent,\n  count(*) FILTER (list_contains(categories,\n    'artificial-intelligence')) AS ai,\n  count(*) AS total\nFROM 'reinvent.parquet';"
-    },
-    {
-      "id": "reinvent_agent_titles",
-      "dataset": "reinvent",
-      "label": "題に agent を含む発表",
-      "sql": "SELECT published_at::DATE AS day, title\nFROM 'reinvent.parquet'\nWHERE title ILIKE '%agent%'\nORDER BY published_at DESC\nLIMIT {n};",
-      "param": {
-        "default": 10,
-        "min": 1,
-        "max": 100
-      }
-    },
-    {
-      "id": "ai_reinvent_week",
-      "dataset": "reinvent",
-      "kind": "ai",
-      "label": "re:Invent の週を日ごとに",
-      "question": "re:Invent 2026 の週（2026-11-30〜12-04）に出た発表を、日ごとに数えて",
-      "sql": "SELECT d.day::DATE AS day, strftime(d.day, '%a') AS dow, count(r.url) AS n\nFROM range(TIMESTAMP '2026-11-30', TIMESTAMP '2026-12-05', INTERVAL 1 DAY) AS d(day)\nLEFT JOIN 'reinvent.parquet' AS r\n  ON (r.published_at - INTERVAL 8 HOUR)::DATE = d.day::DATE\nGROUP BY d.day\nORDER BY d.day;"
-    },
-    {
-      "id": "ai_ga_preview",
-      "dataset": "reinvent",
-      "kind": "ai",
-      "label": "GA とプレビューの件数",
-      "question": "一般提供（GA）になった発表と、プレビューの発表は、それぞれ何件ずつ？",
-      "sql": "SELECT status, count(*) AS n\nFROM (\n  SELECT CASE\n    WHEN regexp_matches(title, 'preview', 'i') THEN 'preview'\n    WHEN regexp_matches(title, 'generally available|general availability', 'i')\n      OR regexp_matches(url, '-ga(-|/|$)|generally-available|general-availability', 'i') THEN 'ga'\n  END AS status\n  FROM 'reinvent.parquet'\n)\nWHERE status IS NOT NULL\nGROUP BY status\nORDER BY n DESC;"
-    },
-    {
-      "id": "ai_top_services",
-      "dataset": "reinvent",
-      "kind": "ai",
-      "label": "発表の多いサービス上位 5",
-      "question": "発表の数が多いサービスの上位 5 つを教えて",
-      "sql": "SELECT svc, count(DISTINCT url) AS n\nFROM (\n  SELECT url,\n    CASE\n      WHEN p LIKE 'amazon-sagemaker%' THEN 'amazon-sagemaker'\n      WHEN p LIKE 'amazon-rds%' THEN 'amazon-rds'\n      WHEN p = 'amazon-simple-storage-service' THEN 'amazon-s3'\n      WHEN p = 'aws-identity-and-access-management' THEN 'aws-iam'\n      ELSE p\n    END AS svc\n  FROM (SELECT url, unnest(products) AS p FROM 'reinvent.parquet')\n)\nWHERE svc <> 'aws-govcloud-us'\nGROUP BY svc\nORDER BY n DESC, svc\nLIMIT 5;"
-    },
     {
       "id": "big_count",
       "dataset": "big",

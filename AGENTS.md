@@ -18,7 +18,7 @@ AI Builders Day 2026（2026-12-19）の LT「まだ間に合う！AI Builders Da
 | `shared/queries.json` | 用意したクエリの一覧。ページと Lambda の両方が読む |
 | `lambda/handler.py` | 軽量モードの Lambda。クエリの ID と数字だけを受け取る |
 | `scripts/` | データを作るスクリプト、エンジンの準備（`engine.mjs`）、手元の配信（`serve.mjs`） |
-| `public/data/` | 配る Parquet（`reinvent.parquet` はリポジトリに入れる。大きいほうはスクリプトで作る） |
+| `public/data/` | 配る Parquet（スクリプトで作り、リポジトリには入れない） |
 | `infra/` | AWS CDK（S3・CloudFront・ACM・Lambda） |
 
 ## よく使うコマンド

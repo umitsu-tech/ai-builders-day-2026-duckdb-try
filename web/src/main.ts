@@ -290,12 +290,14 @@ function renderQueries() {
 
 function renderOtherWays() {
   const url = (file: string) => `${location.origin}/data/${file}`;
-  const [first, second] = datasets;
+  // どのデータでも動くように、列の名前に頼らないクエリにする
   const commands = [
     `curl https://install.duckdb.org | sh`,
-    `~/.duckdb/cli/latest/duckdb -c "SELECT published_at, title FROM '${url(first.file)}' LIMIT 5"`,
-    second ? `~/.duckdb/cli/latest/duckdb -c "SELECT count(*) FROM '${url(second.file)}'"` : '',
-  ].filter(Boolean);
+    ...datasets.flatMap(({ file }) => [
+      `~/.duckdb/cli/latest/duckdb -c "SELECT count(*) FROM '${url(file)}'"`,
+      `~/.duckdb/cli/latest/duckdb -c "FROM '${url(file)}' LIMIT 5"`,
+    ]),
+  ];
   for (const pre of document.querySelectorAll<HTMLElement>('[data-commands]')) {
     pre.textContent = commands.join('\n');
   }

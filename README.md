@@ -16,9 +16,7 @@ AI Builders Day 2026（2026-12-19、JAWS-UG）の LT「まだ間に合う！AI B
 ```sh
 npm ci
 
-# データを作る（reinvent.parquet はリポジトリに入っているので、作り直すときだけ）
-uv run scripts/fetch_whats_new.py
-# 大きいほうのデータ（今は仮のデータ）
+# データを作る（今は仮のデータ）
 uv run scripts/make_dummy_big.py
 
 # 軽量モードの API（別のターミナルで）
@@ -35,7 +33,7 @@ npm run preview
 
 ```sh
 curl https://install.duckdb.org | sh
-~/.duckdb/cli/latest/duckdb -c "SELECT published_at, title FROM 'public/data/reinvent.parquet' LIMIT 5"
+~/.duckdb/cli/latest/duckdb -c "FROM 'public/data/big.parquet' LIMIT 5"
 ```
 
 ## 仕組み
@@ -89,29 +87,13 @@ DuckDB Wasm は worker の中で、同期の XMLHttpRequest と Range で Parque
 
 ## データ
 
-### reinvent.parquet（re:Invent 2026 の前後の発表）
-
-- 出典: [AWS What's New](https://aws.amazon.com/new/)。What's New のページ自体が読み込んでいる公開の JSON（`https://aws.amazon.com/api/dirs/items/search?item.directoryId=whats-new-v2...`）から、2026-11-01 以降の発表を取りました。RSS（`/about-aws/whats-new/recent/feed/`）は直近の 100 件しか返さないためです
-- 取った日: 2026-12-06（591 件）。当日の前に取り直します
-- 列: `published_at`（UTC）、`title`、`url`、`products`（製品のタグ）、`categories`（分野のタグ）。本文は持ちません（集計には要らず、AWS の文章をまるごと再配布しないため）
-- 作り方: `uv run scripts/fetch_whats_new.py [--since 2026-11-01] [--until 2026-12-19]`
-
-「エージェント関連は何件？」は、題に `agent` を含む発表（大文字小文字を区別しない）を数えています。`agentic`、`AgentCore`、`DevOps Agent` なども入る一方、Amazon Connect の窓口の担当者（agent）や `CodeDeploy agent` も数えてしまいます。比べるために、分野のタグが `artificial-intelligence` の発表の数と、全体の数も並べています。
-
-### 大きいほうのデータ
+配るデータは、ログインや API キーなしで公式の配布元から取れて、再配布してよいライセンスが明記されたものだけにします。
 
 まだ決めていません。今は `scripts/make_dummy_big.py` が乱数で作った仮のデータ（300 万行）を置いています。
 
 ## AI が書いたクエリ
 
-ページの「AI が書いたクエリ」の 3 つの SQL は、AI エージェントに日本語の質問だけを渡して書かせたものです。当日のページでは AI を呼びません。
-
-- 作ったエージェント: Claude Code のサブエージェント（モデルは Claude Opus 5.5）。質問の文と Parquet のパスだけを渡し、DuckDB の CLI で中身を自分で調べさせて、返ってきた SQL を手で直さずに置きました（2026-12-06）
-- 本文の列を外したときに、質問 2 だけ同じエージェントに書き直してもらいました
-- エージェントが説明した数え方:
-  1. 「re:Invent の週の発表を日ごとに」: `published_at` は UTC なので、ラスベガスの時間（UTC-8）に直して日付を数えています。発表の無い日も 0 件として出るよう、日付の列を作ってから結合しています
-  2. 「GA とプレビューの件数」: 題に `preview` があればプレビュー、題に `generally available` か `general availability` がある、または URL に `-ga` などがあれば GA としています。どちらでもない発表は数えていません
-  3. 「発表の多いサービス上位 5」: 製品のタグで数え、別名のタグ（`amazon-simple-storage-service` → `amazon-s3` など）と、子の製品のタグ（`amazon-sagemaker-hyperpod` など）を親のサービスにまとめています。リージョンのタグ `aws-govcloud-us` は外しています
+データを決めたあとに、ページに「AI が書いたクエリ」を置きます。AI エージェントに日本語の質問だけを渡して SQL を書かせ、返ってきた SQL を手で直さずに置きます。当日のページでは AI を呼びません。
 
 ## AWS に置く
 
@@ -128,6 +110,7 @@ npx cdk deploy --all -c domainName=<サブドメイン>
   1. 証明書の確認用の CNAME。`DuckdbTryCertificate` のデプロイ中に CloudFormation のイベント（または ACM のコンソール）に出ます。足すまでデプロイは待ちになります
   2. サブドメインの CNAME。向け先は出力の `DistributionDomainName` です。Cloudflare のプロキシはオフ（DNS only）にします
 - リソース: S3（非公開、パブリックアクセスはすべてブロック、消すときに中身ごと消える）、CloudFront（OAC、HTTP/3、日本を含む PriceClass_200）、ACM の証明書、Lambda（Python 3.13、arm64、1024MB）と関数 URL（IAM 認証、OAC）
+- ページは LT のスライドに iframe で埋め込んで使うので、`X-Frame-Options` と CSP の `frame-ancestors` は付けていません（HSTS・`X-Content-Type-Options`・`Referrer-Policy` は付けます）
 
 ### 費用の見積もり
 
@@ -161,4 +144,3 @@ S3 のバケットは中身ごと消えます。Cloudflare に足した 2 つの
 ## ライセンス
 
 - 表の罫線のフォント `public/fonts/jetbrains-mono-box.woff2` は、[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) から英数字と罫線の文字だけを取り出したものです（SIL Open Font License 1.1、`public/fonts/OFL.txt`）
-- `reinvent.parquet` は AWS What's New の発表の題・日時・URL・タグを加工して作ったものです
