@@ -9,7 +9,7 @@ cdk.out/
 public/duckdb/
 
 # 大きいほうのデータはスクリプトで作る（リポジトリには入れない）
-public/data/big.parquet
+public/data/*.parquet
 
 __pycache__/
 .venv/

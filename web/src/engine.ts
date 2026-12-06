@@ -1,7 +1,7 @@
 // ブラウザの中で動く DuckDB（DuckDB Wasm）。main.ts からページの表示のあとに読み込む。
 //
 // - wasm と worker は自分のサイトから配る（/duckdb/<版>/）。eh のバンドルだけを使う
-// - Parquet は registerFileURL でファイル名（'big.parquet' など）に結び付け、
+// - Parquet は registerFileURL でファイル名（'ais.parquet' など）に結び付け、
 //   SQL からはそのファイル名で読む。DuckDB は HTTP の Range で必要な部分だけを取りにいく
 // - クエリが読んだ量を出すため、worker の中の XMLHttpRequest を包んで、受け取ったバイト数を
 //   BroadcastChannel でこちらに知らせる（DuckDB Wasm は worker の中で同期の XHR で読む）

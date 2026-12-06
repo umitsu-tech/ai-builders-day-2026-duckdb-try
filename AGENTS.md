@@ -36,6 +36,7 @@ npx cdk synth -c domainName=<サブドメイン>
 - DuckDB Wasm は `@duckdb/duckdb-wasm@1.32.0`（中身は DuckDB v1.4.3）。eh のバンドルだけを自分のサイトから配り、Parquet の拡張も `custom_extension_repository` で自分のサイトから読む
 - DuckDB Wasm の HTTP の読み方は `filesystem` の設定で明示している。既定のままだと Parquet を丸ごと読むことがあった
 - Parquet は `PARQUET_VERSION V1` で書く（ブラウザの DuckDB 1.4 系で読めるように）
+- DuckDB Wasm は続けて読むと先読みを 16KB → 4MB と伸ばし、クエリをまたいで続く。行グループを細かくしても読む量はあまり減らないので、ファイルを小さくするほうが効く（README の「読んだ量の出し方」）
 - `shared/queries.json` の SQL は、DuckDB 1.4（ブラウザ）と 2.0（Lambda）の両方で動く書き方にする
 - `vite preview` は Range のリクエストにも gzip で丸ごと返すことがあるので、手元の確認は `npm run preview`（`scripts/serve.mjs`）を使う
 
@@ -44,5 +45,5 @@ npx cdk synth -c domainName=<サブドメイン>
 - 2026-12-06: ページ・軽量モードの Lambda・CDK を作り、PR #2 を出した。Codex のレビューの指摘（P2 が 3 件、P3 が 1 件）を直した。`cdk diff --all -c domainName=duckdb.example.com`（仮のドメイン）まで流した。`ap-northeast-1` と `us-east-1` は bootstrap 済み
 - 2026-12-06: AWS What's New の発表のデータ（reinvent.parquet）を外した。AWS のサイト規約が個人の利用だけを許しているため。配るデータは、ログインなしで公式の配布元から取れて、再配布してよいライセンスが明記されたものだけにする
 - 2026-12-06: スライドに iframe で埋め込めるよう、CloudFront のヘッダーのポリシーを独自のもの（X-Frame-Options なし）に替えた。決めたサブドメインで `cdk diff` を出し直した
-- 大きいほうのデータは未定で、乱数で作った仮のデータ（`scripts/make_dummy_big.py`）を置いている
-- 残り: 大きいデータを決めてスクリプトとクエリを差し替える、AI が書いたクエリを書き直す、デプロイ、スマホの実機での確認
+- 2026-12-06: データを NOAA の AIS（2025-06-30 の 1 日分、919 万行、14.5MB）に決めた（`scripts/fetch_ais.py`）。MMSI・IMO・コールサインを外し、緯度経度は 0.01°、時刻は分単位に丸める。ページは集計だけを見せる。出典と「NOAA の公式データではなく加工したもの」をページと README に書いた。用意したクエリ 10 本と、サブエージェントが書いた AI のクエリ 3 本を入れた
+- 残り: デプロイ（新しい差分で進めてよいかの確認待ち）、PR のブランチの履歴から reinvent.parquet を消すか（確認待ち）、スマホの実機での確認

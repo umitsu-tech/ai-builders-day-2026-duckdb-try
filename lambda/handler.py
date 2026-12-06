@@ -82,7 +82,7 @@ def build_sql(params: dict[str, str]) -> tuple[str, dict]:
 
 
 def localize(sql: str) -> str:
-    """SQL の 'big.parquet' のようなファイル名を、data/ の絶対パスに置き換える。"""
+    """SQL の 'ais.parquet' のようなファイル名を、data/ の絶対パスに置き換える。"""
     for file in DATA_FILES:
         sql = sql.replace(f"'{file}'", f"'{DATA_DIR / file}'")
     return sql

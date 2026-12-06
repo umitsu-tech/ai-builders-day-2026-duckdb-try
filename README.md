@@ -16,8 +16,8 @@ AI Builders Day 2026（2026-12-19、JAWS-UG）の LT「まだ間に合う！AI B
 ```sh
 npm ci
 
-# データを作る（今は仮のデータ）
-uv run scripts/make_dummy_big.py
+# データを作る（NOAA の AIS の 1 日分。取得に 20 分ほど）
+uv run scripts/fetch_ais.py
 
 # 軽量モードの API（別のターミナルで）
 npm run api
@@ -33,7 +33,7 @@ npm run preview
 
 ```sh
 curl https://install.duckdb.org | sh
-~/.duckdb/cli/latest/duckdb -c "FROM 'public/data/big.parquet' LIMIT 5"
+~/.duckdb/cli/latest/duckdb -c "FROM 'public/data/ais.parquet' LIMIT 5"
 ```
 
 ## 仕組み
@@ -77,6 +77,8 @@ curl https://install.duckdb.org | sh
 
 DuckDB Wasm は worker の中で、同期の XMLHttpRequest と Range で Parquet を読みます。worker の先頭に XMLHttpRequest を包むコードを足し、受け取ったバイト数を BroadcastChannel でページに知らせて、クエリごとに合計しています。一度読んだ部分は DuckDB が使い回すので、2 回目以降は「新しい通信なし」になることがあります。
 
+DuckDB Wasm（1.32.0）は、ファイルを続けて読むと、1 回に読む大きさを 16KB → 64KB → 256KB → 1MB → 4MB と伸ばしていきます（手元の配信で Range のヘッダーを記録して確認）。この伸びはクエリをまたいで続くので、列の多いクエリを何回か流すと、最後は残りのファイルを 1 回で読み切ります。そのため「読んだ量」は、クエリの中身だけでなく、それまでに流したクエリにもよります。`prefetch_all_parquet_files` や `useDirectIO` では変わりませんでした。
+
 ### 軽量モードの守り
 
 - 受け取るのはクエリの ID（`id`）と数字（`n`）だけです。自由な SQL は受け取りません
@@ -89,11 +91,41 @@ DuckDB Wasm は worker の中で、同期の XMLHttpRequest と Range で Parque
 
 配るデータは、ログインや API キーなしで公式の配布元から取れて、再配布してよいライセンスが明記されたものだけにします。
 
-まだ決めていません。今は `scripts/make_dummy_big.py` が乱数で作った仮のデータ（300 万行）を置いています。
+### ais.parquet（米国の沿岸の船の位置、2025-06-30 の 1 日分）
+
+re:Invent 2026 の AI のキーノートで、DuckDB の 30 億行のデモに使われたのと同じ、NOAA の AIS（船が無線で送る位置の情報）です。そのうち 1 日分（約 919 万行・約 2.4 万隻）を配ります。
+
+- 出典: Office for Coastal Management, 2026: Nationwide Automatic Identification System 2025 [InPort metadata record], https://www.fisheries.noaa.gov/inport/item/77594 （[MarineCadastre.gov](https://hub.marinecadastre.gov/)）
+- 取得元: `https://noaaocm.blob.core.windows.net/ais/csv2/csv2025/ais-2025-06-30.csv.zst`（ログインなし、約 271MB）
+- 作り方: `uv run scripts/fetch_ais.py [--date 2025-06-30]`（取得に 20 分ほど、変換に 30 秒ほど）
+- ライセンス
+  - 米国政府の著作物で、元の資料は著作権の対象ではありません（17 U.S.C. 105）
+  - NOAA の [AIS の FAQ](https://coast.noaa.gov/data/marinecadastre/ais/faq.pdf) は、加工したものを他のサイトで公開してよい、そのときは出典を書く、としています。料金は取りません
+- **このデータは NOAA の公式データではなく、次のように加工したものです**
+  - 船の持ち主につながる識別子（MMSI・IMO・コールサイン）は持ちません
+  - 国旗（`flag`）は、MMSI の先頭 3 桁（MID）を [ITU の割り当て表](https://www.itu.int/gladapp/Allocation/MIDs)に当てて作ります
+  - 船ごとに数えるための `vessel_id` は、保存しない乱数を混ぜて振ります。MMSI には戻せず、作り直すたびに変わります
+  - 緯度経度は 0.01°（約 1km）に丸めます。時刻は分単位に切り捨てます
+  - 船種のコードは `vessel_kind`（`passenger`・`cargo`・`pleasure` など）にまとめます
+  - 列は `ts`（UTC、分単位）、`hour`、`flag`、`vessel_id`、`vessel_name`、`vessel_kind`、`length`（m）、`sog`（ノット）、`lat`、`lon` だけです
+- 船の名前は、船が無線で放送しているもので、NOAA もそのまま公開しています。ページに用意したクエリは、集計だけを見せます（個々の船の軌跡は出しません）
+- 速さ（`sog`）は船が自分で送る値で、99 ノットのような誤差らしい値も混じっています。「速い船」のクエリには、そのことを SQL のコメントで書いています
+- NOAA は品質を保証していません（as is）。航海には使えません
+- できあがりは約 14.5MB（919 万行）です。並び順は `flag` → `vessel_id` → `ts`、行グループは 200 万行（5 個）です
+  - 船の名前や国旗が長く同じ値で続くので、これらの列は 1 列 0.3MB ほどに縮みます。名前で数えるクエリは 0.3MB ほど、日本の船は 16KB ほどしか読みません
+  - 時刻を秒まで残すと、時刻の列だけで約 21MB になりました。分単位にすると約 6MB です
+  - 行グループを 10 万行にして試しましたが、DuckDB Wasm の先読み（上の「読んだ量の出し方」）のせいで、読む量はあまり減らず、リクエストの数だけが増えました（スマホ相当の Slow 4G で、名前の TOP10 が 75 秒かかった）
 
 ## AI が書いたクエリ
 
-データを決めたあとに、ページに「AI が書いたクエリ」を置きます。AI エージェントに日本語の質問だけを渡して SQL を書かせ、返ってきた SQL を手で直さずに置きます。当日のページでは AI を呼びません。
+ページの「AI が書いたクエリ」の 3 つの SQL は、AI エージェントに日本語の質問を渡して書かせたものです。返ってきた SQL を手で直さずに置いています。当日のページでは AI を呼びません。
+
+- 作ったエージェント: Claude Code のサブエージェント（モデルは Claude Opus 5.5）。2026-12-06
+- 渡したもの: 質問の文、Parquet のパス、DuckDB の CLI の場所と、技術的な決まり（ファイルはファイル名だけで書く、DuckDB 1.4 と 2.0 の両方で動く、結果は 30 行以内）だけです。列の意味は、エージェントが CLI で中身を調べて決めました
+- エージェントが説明した数え方:
+  1. 「船がいちばん多く動いていたのは、UTC の何時台？」: その時間台に速さ 1 ノット以上の報告が 1 回でもあった船を「動いていた」とし、重複なしで数えています。停泊中でも GPS の揺れで 1 ノット未満の速さが出るので、それを除くしきい値です
+  2. 「船の種類ごとに、走っているときの平均の速さを教えて」: 速さ 1 ノット以上の報告を「走っている」とし、船種ごとに報告の速さを平均しています（船ごとではなく報告ごとの平均）。km/h も並べています
+  3. 「名前に CLAUDE や GEMINI が入る船はある？」: 名前のどこかに CLAUDE か GEMINI を含む船を、大文字・小文字を区別せずに探し、`vessel_id` ごとに 1 行にしています
 
 ## AWS に置く
 
@@ -116,18 +148,18 @@ npx cdk deploy --all -c domainName=<サブドメイン>
 
 単価は東京リージョン・日本向けの従量課金（2026-12-06 に AWS の料金ページと Price List API で確認）です。無料枠（CloudFront の毎月 1TB と 1,000 万リクエスト、Lambda の毎月 40 万 GB 秒と 100 万リクエストなど）を使わない場合で数えています。
 
-当日 100 人が開く想定（1 人あたり、エンジン 5.8MB ＋ Parquet を読む分 10MB ほど、リクエスト 200 件ほど、軽量モード 3 回）:
+当日 100 人が開く想定（1 人あたり、エンジン 5.8MB ＋ Parquet を読む分は多くてファイル全体の 14.5MB、リクエスト 100 件ほど、軽量モード 3 回）:
 
 | サービス | 数え方 | 費用 |
 | --- | --- | ---: |
-| CloudFront の転送 | 1.6GB × $0.114/GB | 約 $0.18 |
-| CloudFront のリクエスト | 2 万件 × $0.0120/1 万件 | 約 $0.02 |
+| CloudFront の転送 | 2.1GB × $0.114/GB | 約 $0.24 |
+| CloudFront のリクエスト | 1 万件 × $0.0120/1 万件 | 約 $0.01 |
 | Lambda | 300 回 × 1 秒 × 1GB × $0.0000133334/GB 秒（ほとんどは CloudFront のキャッシュから返るので、実際はもっと少ない） | 約 $0.004 |
 | S3 | 保存 0.1GB ほど・CloudFront からの GET 数千件 | $0.01 未満 |
 | ACM・CloudWatch Logs | 公開証明書は無料。ログは 1MB 未満 | ほぼ $0 |
-| 合計 | | 約 $0.2（無料枠の中なら $0） |
+| 合計 | | 約 $0.3（無料枠の中なら $0） |
 
-1,000 人が開いても、転送 16GB で約 $2 です。
+1,000 人が開いても、転送 21GB で約 $2.4 です。
 
 何もしない日は、S3 の保存（0.1GB × $0.025/GB 月）だけで 1 日あたり $0.0001 ほどです。CloudFront と Lambda は使った分だけで、予約の同時実行（reserved concurrency）にも費用はかかりません。CloudFront の定額プランは使わず、従量課金のままにします。
 
