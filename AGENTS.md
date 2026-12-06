@@ -41,5 +41,6 @@ npx cdk synth -c domainName=<サブドメイン>
 
 ## 現在の状況
 
-- 2026-12-06: ページ・軽量モードの Lambda・CDK を作り、`npm run build` と `cdk synth` が通るところまで。大きいほうのデータは未定で、乱数で作った仮のデータ（`scripts/make_dummy_big.py`）を置いている
-- 残り: 大きいデータを決めてスクリプトとクエリを差し替える、`cdk diff`、デプロイ、スマホの実機での確認
+- 2026-12-06: ページ・軽量モードの Lambda・CDK を作り、PR #2 を出した。Codex のレビューの指摘（P2 が 3 件、P3 が 1 件）を直した。`cdk diff --all -c domainName=duckdb.example.com`（仮のドメイン）まで流した。`ap-northeast-1` と `us-east-1` は bootstrap 済み
+- 大きいほうのデータは未定で、乱数で作った仮のデータ（`scripts/make_dummy_big.py`）を置いている
+- 残り: 大きいデータを決めてスクリプトとクエリを差し替える、サブドメインを決めて `cdk diff` を出し直す、デプロイ、スマホの実機での確認
