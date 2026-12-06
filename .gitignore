@@ -1,0 +1,16 @@
+node_modules/
+dist/
+dist-br/
+.cache/
+cdk.out/
+.claude/
+
+# ビルドのときに node_modules から写すエンジン（scripts/engine.mjs copy）
+public/duckdb/
+
+# 大きいほうのデータはスクリプトで作る（リポジトリには入れない）
+public/data/big.parquet
+
+__pycache__/
+.venv/
+.DS_Store

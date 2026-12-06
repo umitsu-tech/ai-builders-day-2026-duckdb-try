@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>DuckDB をブラウザで試す | AI Builders Day 2026</title>
+    <meta name="description" content="スマホや PC のブラウザの中で DuckDB を動かして、Parquet に SQL を投げてみるお試しのページです。" />
+    <meta property="og:title" content="DuckDB をブラウザで試す" />
+    <meta property="og:description" content="スマホや PC のブラウザの中で DuckDB を動かして、Parquet に SQL を投げてみるお試しのページです。#AIBuildersDay2026" />
+    <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#16171d" />
+    <link rel="icon" href="data:," />
+    <link rel="preload" href="/fonts/jetbrains-mono-box.woff2" as="font" type="font/woff2" crossorigin />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <header class="top">
+      <h1>DuckDB をブラウザで試す</h1>
+      <p id="engine" class="engine" role="status" data-state="loading">エンジンを読み込み中…</p>
+    </header>
+
+    <main class="layout">
+      <section id="terminal" class="terminal" aria-label="DuckDB の画面">
+        <div id="log" class="log" aria-live="polite"></div>
+        <form id="prompt" class="prompt">
+          <label for="sql" class="ps">D</label>
+          <textarea
+            id="sql"
+            rows="1"
+            spellcheck="false"
+            autocapitalize="off"
+            autocomplete="off"
+            autocorrect="off"
+            enterkeyhint="go"
+            placeholder="ボタンを押すか、SQL を書いて Enter"
+          ></textarea>
+          <button type="submit" class="run">実行</button>
+        </form>
+      </section>
+
+      <div class="side">
+        <div id="queries" class="queries"></div>
+
+        <details class="more">
+          <summary>ほかの試し方（AWS CloudShell・手元の DuckDB CLI）</summary>
+          <p>同じ Parquet を、ほかの場所の DuckDB からも読めます。</p>
+          <h3>AWS CloudShell</h3>
+          <p>マネジメントコンソールの CloudShell を開いて、次のコマンドを流します。</p>
+          <div class="command">
+            <pre id="cmd-cloudshell" data-commands></pre>
+            <button type="button" class="copy" data-copy="#cmd-cloudshell">コピー</button>
+          </div>
+          <h3>手元の PC（macOS・Linux）</h3>
+          <p>同じコマンドで DuckDB の CLI が入ります（Windows は <code>winget install DuckDB.cli</code>）。</p>
+          <div class="command">
+            <pre id="cmd-local" data-commands></pre>
+            <button type="button" class="copy" data-copy="#cmd-local">コピー</button>
+          </div>
+          <p>
+            このページとデータは、イベントの日の夜に片付けます。そのあとは
+            <a href="https://github.com/umitsu-tech/ai-builders-day-2026-duckdb-try">GitHub のリポジトリ</a>
+            を手元で動かすと、同じものを試せます。
+          </p>
+        </details>
+      </div>
+    </main>
+
+    <footer class="foot">
+      <p>
+        #AIBuildersDay2026 ・
+        <a href="https://github.com/umitsu-tech/ai-builders-day-2026-duckdb-try">ソースコード</a>
+      </p>
+      <p>
+        データ: <a href="https://aws.amazon.com/new/">AWS What's New</a> の発表を加工して作成。
+        表の罫線のフォントは JetBrains Mono（<a href="/fonts/OFL.txt">SIL Open Font License 1.1</a>）。
+      </p>
+    </footer>
+  </body>
+</html>
