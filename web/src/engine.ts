@@ -8,7 +8,7 @@
 import * as duckdb from '@duckdb/duckdb-wasm';
 import { formatNumber } from './format';
 import { datasets } from './queries';
-import { pickRows, type Cell, type ResultSet } from './table';
+import { SHOWN_ROWS, type Cell, type ResultSet } from './table';
 import { displayType } from './format';
 
 const IO_CHANNEL = 'duckdb-io';
@@ -163,23 +163,60 @@ export interface EngineResult {
   bytesRead: Map<string, number>;
 }
 
+// これより多い行を返すクエリは、数えるのを途中で止める（スマホのメモリと時間を守る）
+const MAX_COUNTED_ROWS = 100_000;
+
+type Batch = { numRows: number; schema: { fields: { type: unknown }[] }; getChildAt(i: number): { get(r: number): unknown } | null };
+
+function formatRow(batch: Batch, r: number): Cell[] {
+  return batch.schema.fields.map((f, i) => formatArrow(batch.getChildAt(i)!.get(r), f.type));
+}
+
 export async function run(sql: string): Promise<EngineResult> {
   if (!conn) throw new Error('エンジンの準備ができていません');
   bytesRead.clear();
   const started = performance.now();
-  const table = await conn.query(sql);
+
+  // 結果を一度に全部受け取らず、まとまり（RecordBatch）ごとに受け取る。
+  // 表に出すのは先頭と末尾の 20 行ずつなので、先頭の 40 行と、末尾を含む最近のまとまりだけを持つ
+  const reader = await conn.send(sql, true);
+  // reader は開く前の状態で返ってくるので、開いて列の情報を取っておく
+  // （読み終えると reader が閉じて schema が空になる）
+  await reader.open();
+  const fields = (reader.schema?.fields ?? []) as { name: string; type: unknown }[];
+  const head: Cell[][] = [];
+  let recent: Batch[] = [];
+  let total = 0;
+  let partial = false;
+  for await (const batch of reader as AsyncIterable<Batch>) {
+    for (let r = 0; r < batch.numRows && head.length < SHOWN_ROWS; r++) head.push(formatRow(batch, r));
+    total += batch.numRows;
+    recent.push(batch);
+    // 末尾の 20 行を出すのに要らない古いまとまりは捨てる
+    while (recent.length > 1 && recent.slice(1).reduce((n, b) => n + b.numRows, 0) >= SHOWN_ROWS / 2) recent.shift();
+    if (total > MAX_COUNTED_ROWS) {
+      partial = true;
+      await conn.cancelSent().catch(() => false);
+      break;
+    }
+  }
   const ms = performance.now() - started;
   // worker からの「読んだ量」の知らせは結果と別の経路で届くので、少しだけ待つ
   await new Promise((resolve) => setTimeout(resolve, 50));
 
-  const fields = table.schema.fields;
-  const vectors = fields.map((_, i) => table.getChildAt(i)!);
-  const rows = pickRows(table.numRows, (r) => vectors.map((v, i) => formatArrow(v.get(r), fields[i].type)));
+  let rows: Cell[][];
+  if (partial || total <= SHOWN_ROWS) {
+    rows = head;
+  } else {
+    const tail = recent.flatMap((b) => Array.from({ length: b.numRows }, (_, r) => formatRow(b, r))).slice(-SHOWN_ROWS / 2);
+    rows = [...head.slice(0, SHOWN_ROWS / 2), ...tail];
+  }
   return {
     result: {
       columns: fields.map((f) => ({ name: f.name, type: displayType(sqlTypeOf(f.type)) })),
       rows,
-      totalRows: table.numRows,
+      totalRows: total,
+      partial,
     },
     ms,
     bytesRead: new Map(bytesRead),

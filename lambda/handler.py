@@ -26,7 +26,7 @@ DATA_DIR = Path(os.environ.get("DATA_DIR") or next(p for p in (HERE / "data", HE
 CATALOG = json.loads(CATALOG_PATH.read_text())
 QUERIES = {q["id"]: q for q in CATALOG["queries"]}
 DATA_FILES = [d["file"] for d in CATALOG["datasets"]]
-MAX_ROWS = 100
+MAX_ROWS = 1000  # 用意したクエリはこれより少ない行しか返さない。超えたら先頭だけを返す
 NUMBER = re.compile(r"-?\d{1,6}")
 
 _con: duckdb.DuckDBPyConnection | None = None

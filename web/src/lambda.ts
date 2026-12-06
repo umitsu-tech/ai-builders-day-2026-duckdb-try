@@ -1,7 +1,7 @@
 // 軽量モード: 用意したクエリを CloudFront の /api/query 経由で Lambda の DuckDB に流す。
 // 送るのはクエリの ID と数字だけ（Lambda の側でも型と範囲を確かめる）。
 import { displayType, formatJsonValue } from './format';
-import { pickRows, type ResultSet } from './table';
+import { pickRows, SHOWN_ROWS, type ResultSet } from './table';
 
 export class LambdaError extends Error {}
 
@@ -35,11 +35,18 @@ export async function runOnLambda(id: string, n?: number): Promise<{ result: Res
   }
   const columns = body.columns.map((c) => ({ name: c.name, type: displayType(c.type) }));
   const rows = body.rows;
+  const format = (r: number) => rows[r].map((v, i) => formatJsonValue(v, columns[i].type));
+  // Lambda は行数に上限があり、超えたら先頭だけを返して truncated を立てる。
+  // そのときは末尾が本当の末尾ではないので、先頭の行だけを「途中まで」として出す
+  const partial = body.truncated === true;
   return {
     result: {
       columns,
-      rows: pickRows(rows.length, (r) => rows[r].map((v, i) => formatJsonValue(v, columns[i].type))),
+      rows: partial
+        ? Array.from({ length: Math.min(rows.length, SHOWN_ROWS) }, (_, r) => format(r))
+        : pickRows(rows.length, format),
       totalRows: rows.length,
+      partial,
     },
     ms: performance.now() - started,
     // CloudFront が前の結果を使い回したとき（同じクエリと数字）は Lambda を呼んでいない

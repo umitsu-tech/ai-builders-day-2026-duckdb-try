@@ -23,7 +23,7 @@ const DEVICE = matchMedia('(pointer: coarse)').matches ? 'スマホ' : 'PC ';
 
 let state: EngineState = 'loading';
 let engine: Engine | null = null;
-let waiting: string | null = null; // エンジンの準備を待っている SQL
+const waiting: string[] = []; // エンジンの準備を待っている SQL（来た順に流す）
 let chain = Promise.resolve();
 const history: string[] = [];
 let historyIndex = 0;
@@ -83,7 +83,10 @@ function maxColumnWidth(): number {
 
 function showResult(entry: HTMLElement, result: ResultSet, meta: string[]) {
   entry.append(element('pre', 'table', renderTable(result, maxColumnWidth())));
-  const rows = `${result.totalRows.toLocaleString()} 行${result.totalRows > result.rows.length ? `（${result.rows.length} 行を表示）` : ''}`;
+  const total = result.totalRows.toLocaleString();
+  const rows = result.partial
+    ? `${total} 行以上（途中で止めて、最初の ${result.rows.length} 行を表示。LIMIT を付けると速くなります）`
+    : `${total} 行${result.totalRows > result.rows.length ? `（${result.rows.length} 行を表示）` : ''}`;
   entry.append(element('p', 'meta', [rows, ...meta].join(' · ')));
   scrollToEntry(entry);
 }
@@ -117,16 +120,20 @@ function submit(sql: string, question?: string) {
   chain = chain.then(() => execute(text, question)).catch((e) => console.error(e));
 }
 
+async function runOnEngine(entry: HTMLElement, sql: string) {
+  try {
+    const { result, ms, bytesRead } = await engine!.run(sql);
+    showResult(entry, result, [seconds(ms), `${DEVICE}で実行`, ...readMeta(sql, bytesRead)]);
+  } catch (e) {
+    showMessage(entry, e instanceof Error ? e.message : String(e), 'error');
+  }
+}
+
 async function execute(sql: string, question?: string) {
   const entry = newEntry(sql, question ?? findPrepared(sql)?.query.question);
 
   if (state === 'ready' && engine) {
-    try {
-      const { result, ms, bytesRead } = await engine.run(sql);
-      showResult(entry, result, [seconds(ms), `${DEVICE}で実行`, ...readMeta(sql, bytesRead)]);
-    } catch (e) {
-      showMessage(entry, e instanceof Error ? e.message : String(e), 'error');
-    }
+    await runOnEngine(entry, sql);
     return;
   }
 
@@ -146,8 +153,12 @@ async function execute(sql: string, question?: string) {
       showResult(entry, result, [seconds(ms), cached ? 'Lambda で実行（CloudFront のキャッシュ）' : 'Lambda で実行']);
     } catch (e) {
       const message = e instanceof LambdaError ? e.message : String(e);
-      if (state === 'loading') {
-        waiting = sql;
+      if (state === 'ready' && engine) {
+        // Lambda を待っているあいだにエンジンの準備ができていたら、その場で流し直す
+        showMessage(entry, `${message}。${DEVICE}の中で流し直します`, 'notice');
+        await runOnEngine(entry, sql);
+      } else if (state === 'loading') {
+        waiting.push(sql);
         showMessage(entry, `${message}。エンジンの準備ができたら、${DEVICE}の中で流します`, 'notice');
       } else {
         showMessage(entry, message, 'error');
@@ -157,7 +168,7 @@ async function execute(sql: string, question?: string) {
   }
 
   if (state === 'loading') {
-    waiting = sql;
+    waiting.push(sql);
     showMessage(entry, 'エンジンを読み込み中です。準備ができたら流します（ボタンのクエリは今すぐ流せます）', 'notice');
     return;
   }
@@ -185,17 +196,13 @@ async function startEngine() {
     engine = mod;
     setStatus('ready', `準備 OK　ここからは${DEVICE}の中の DuckDB ${version} で動きます`);
     systemLine(`DuckDB ${version}（DuckDB Wasm）の準備ができました。ここからは${DEVICE}の中で SQL が動きます。`);
-    if (waiting) {
-      const sql = waiting;
-      waiting = null;
-      submit(sql);
-    }
+    for (const sql of waiting.splice(0)) submit(sql);
   } catch (e) {
     console.error(e);
     setStatus('failed', 'エンジンを読み込めませんでした。ボタンのクエリは軽量モード（Lambda）で動きます');
-    if (waiting) {
-      waiting = null;
-      systemLine('この端末ではエンジンを読み込めなかったので、待っていた SQL は流せませんでした。', 'error');
+    const dropped = waiting.splice(0).length;
+    if (dropped > 0) {
+      systemLine(`この端末ではエンジンを読み込めなかったので、待っていた SQL（${dropped} 件）は流せませんでした。`, 'error');
     }
   }
 }
@@ -304,6 +311,8 @@ function renderOtherWays() {
 
 renderQueries();
 renderOtherWays();
-systemLine('ボタンを押すと SQL が流れます。数字は書き換えられます（入力欄をタップすると数字が選ばれます）。');
+systemLine(
+  `ボタンを押すと SQL が流れます。数字は書き換えられます（入力欄を${DEVICE === 'スマホ' ? 'タップ' : 'クリック'}すると数字が選ばれます）。`,
+);
 // 先に画面を描いてから、エンジンの読み込みを始める
 requestAnimationFrame(() => setTimeout(startEngine, 0));

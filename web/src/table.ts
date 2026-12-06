@@ -11,6 +11,8 @@ export interface ResultSet {
   columns: Column[];
   rows: Cell[][]; // 表に出す行（多いときは先頭と末尾の 20 行ずつ）
   totalRows: number;
+  /** 途中で読むのを止めた結果。totalRows は「少なくともこれだけある」で、rows は先頭の行だけ */
+  partial?: boolean;
 }
 
 export const SHOWN_ROWS = 40;
@@ -101,13 +103,16 @@ export function renderTable(result: ResultSet, maxColumnWidth: number): string {
     ),
     line('├', '┼', '┤'),
   ];
-  const elided = totalRows > rows.length;
+  // 省いた行のところに「·」の行を 3 つ入れる（途中で止めた結果は末尾、そうでなければ先頭と末尾のあいだ）
+  const dots = () => {
+    for (let k = 0; k < 3; k++) out.push(row(columns.map(() => '·'), () => 'center'));
+  };
+  const elidedAt = result.partial ? rows.length : totalRows > rows.length ? rows.length / 2 : -1;
   cells.forEach((values, index) => {
-    if (elided && index === rows.length / 2) {
-      for (let k = 0; k < 3; k++) out.push(row(columns.map(() => '·'), () => 'center'));
-    }
+    if (index === elidedAt) dots();
     out.push(row(values, valueAlign));
   });
+  if (elidedAt === rows.length) dots();
   out.push(line('└', '┴', '┘'));
   return out.join('\n');
 }
