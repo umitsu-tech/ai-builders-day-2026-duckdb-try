@@ -28,24 +28,27 @@
             <p class="intro-label">これから触るデータ</p>
             <h2 id="intro-title">米国の沿岸の船の位置（2025-06-30 の 1 日分）</h2>
             <!-- 日本語の文の途中で改行すると空白が入るので、1 つの段落は 1 行に書く -->
-            <p>AIS は、船が自分の位置や速さを数秒〜数分おきに電波で発信する仕組みです。米国の沿岸で受信した記録を、NOAA（アメリカ海洋大気庁）が公開しています。</p>
+            <p>AIS は、船が自分の位置や速さを数秒〜数分おきに電波で発信する仕組みです。</p>
             <ul class="facts">
               <li><b>919 万</b>行</li>
               <li><b>2.4 万</b>隻</li>
               <li>Parquet <b>14.5MB</b></li>
             </ul>
-            <dl class="columns">
-              <div><dt>ts</dt><dd>時刻（UTC）</dd></div>
-              <div><dt>hour</dt><dd>何時台か</dd></div>
-              <div><dt>flag</dt><dd>船の国籍</dd></div>
-              <div><dt>vessel_id</dt><dd>船の番号</dd></div>
-              <div><dt>vessel_name</dt><dd>船の名前</dd></div>
-              <div><dt>vessel_kind</dt><dd>船の種類</dd></div>
-              <div><dt>length</dt><dd>長さ（m）</dd></div>
-              <div><dt>sog</dt><dd>速さ（ノット）</dd></div>
-              <div><dt>lat, lon</dt><dd>緯度・経度</dd></div>
-            </dl>
-            <p><b>このあと試せること</b>　ボタンで、船の名前や国旗の TOP N、日本の船などを数えます。準備中も押せます（Lambda で動きます）。準備ができたら、自分で書いた SQL も流せます。</p>
+            <!-- 列の意味は、スマホの最初の画面を詰めないよう閉じておく -->
+            <details class="columns-toggle">
+              <summary>列の意味を見る</summary>
+              <dl class="columns">
+                <dt>ts</dt><dd>時刻（UTC）</dd>
+                <dt>hour</dt><dd>何時台か</dd>
+                <dt>flag</dt><dd>船の国籍</dd>
+                <dt>vessel_id</dt><dd>船の番号</dd>
+                <dt>vessel_name</dt><dd>船の名前</dd>
+                <dt>vessel_kind</dt><dd>船の種類</dd>
+                <dt>length</dt><dd>長さ（m）</dd>
+                <dt>sog</dt><dd>速さ（ノット）</dd>
+                <dt>lat, lon</dt><dd>緯度・経度</dd>
+              </dl>
+            </details>
           </section>
         </div>
         <form id="prompt" class="prompt">
@@ -58,7 +61,7 @@
             autocomplete="off"
             autocorrect="off"
             enterkeyhint="go"
-            placeholder="ボタンを押すか、SQL を書いて Enter"
+            placeholder="SQL を書いて実行"
           ></textarea>
           <button type="submit" class="run">実行</button>
         </form>

@@ -279,9 +279,13 @@ function renderQueries() {
   const container = document.querySelector<HTMLElement>('#queries')!;
   for (const dataset of datasets) {
     const group = element('section', 'group');
-    const heading = element('h2', '', dataset.label);
-    heading.append(element('span', 'size', formatBytes(__DATA_SIZES__[dataset.file] ?? 0)));
-    group.append(heading, element('p', 'source', `${dataset.file}（${dataset.source}）`));
+    // データが 1 つのときは、題と大きさは端末の画面の先頭の概要（index.html の .intro）に任せ、ここでは出典だけを出す
+    if (datasets.length > 1) {
+      const heading = element('h2', '', dataset.label);
+      heading.append(element('span', 'size', formatBytes(__DATA_SIZES__[dataset.file] ?? 0)));
+      group.append(heading);
+    }
+    group.append(element('p', 'source', `${dataset.file}（${dataset.source}）`));
 
     const chips = element('div', 'chips');
     for (const query of queries.filter((q) => q.dataset === dataset.id && q.kind !== 'ai')) {
