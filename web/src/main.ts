@@ -41,20 +41,21 @@ function setStatus(next: EngineState, text: string) {
   progress.hidden = next !== 'loading';
 }
 
-// 準備の段階ごとに、バーのどこからどこまでを使うか（%）。Fast 4G のスマホの画面で測った時間の割合
-// （プログラム 1.6 秒、本体 5.8 秒、起動 0.1 秒、拡張 0.9 秒）に合わせている
-const STEPS: Record<'script' | LoadStep, { from: number; to: number; text: string }> = {
-  script: { from: 0, to: 15, text: 'エンジンのプログラムを読み込み中' },
-  download: { from: 15, to: 85, text: 'エンジン本体を読み込み中' },
-  start: { from: 85, to: 88, text: 'エンジンを起動中' },
-  extension: { from: 88, to: 100, text: 'Parquet を読む拡張を読み込み中' },
+// 準備の段階（エンジンのプログラム → 本体 → 起動 → Parquet を読む拡張）ごとに、バーのどこからどこまでを
+// 使うか（%）。Fast 4G のスマホの画面で測った時間の割合（1.6 秒、5.8 秒、0.1 秒、0.9 秒）に合わせている
+const STEPS: Record<'script' | LoadStep, { from: number; to: number }> = {
+  script: { from: 0, to: 15 },
+  download: { from: 15, to: 85 },
+  start: { from: 85, to: 88 },
+  extension: { from: 88, to: 100 },
 };
 
+// ヘッダーの文字はスマホで 1 行に収まるよう「準備中 64%」だけにする
 function showProgress(step: keyof typeof STEPS, ratio = 0) {
-  const { from, to, text } = STEPS[step];
+  const { from, to } = STEPS[step];
   const percent = Math.floor(from + (to - from) * ratio);
   (progress.firstElementChild as HTMLElement).style.width = `${percent}%`;
-  setStatus('loading', `準備中 ${percent}%　${text}（ボタンはもう押せます）`);
+  setStatus('loading', `準備中 ${percent}%`);
 }
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = '') {
@@ -212,7 +213,8 @@ async function startEngine() {
     const mod = await import('./engine');
     const version = await mod.load(showProgress);
     engine = mod;
-    setStatus('ready', `準備 OK　ここからは${DEVICE}の中の DuckDB ${version} で動きます`);
+    // どこで何が動くかは、すぐ下の端末の画面の行で伝える
+    setStatus('ready', '準備 OK');
     // まだ何も流していなければ、先頭のデータの概要が見えたままにしておく
     systemLine(
       `DuckDB ${version}（DuckDB Wasm）の準備ができました。ここからは${DEVICE}の中で SQL が動きます。`,
