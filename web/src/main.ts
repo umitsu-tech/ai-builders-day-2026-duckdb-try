@@ -11,11 +11,13 @@ import { renderTable, type ResultSet } from './table';
 
 type Engine = typeof import('./engine');
 type EngineState = 'loading' | 'ready' | 'failed';
+type LoadStep = import('./engine').LoadStep;
 
 const log = document.querySelector<HTMLDivElement>('#log')!;
 const form = document.querySelector<HTMLFormElement>('#prompt')!;
 const input = document.querySelector<HTMLTextAreaElement>('#sql')!;
 const status = document.querySelector<HTMLParagraphElement>('#engine')!;
+const progress = document.querySelector<HTMLDivElement>('#progress')!;
 const terminal = document.querySelector<HTMLElement>('#terminal')!;
 
 // 「スマホで実行」「PC で実行」のように、どこで動いたかを出す（英数字と日本語のあいだは空ける）
@@ -36,6 +38,23 @@ function setStatus(next: EngineState, text: string) {
   state = next;
   status.dataset.state = next;
   status.textContent = text;
+  progress.hidden = next !== 'loading';
+}
+
+// 準備の段階ごとに、バーのどこからどこまでを使うか（%）。Fast 4G のスマホの画面で測った時間の割合
+// （プログラム 1.6 秒、本体 5.8 秒、起動 0.1 秒、拡張 0.9 秒）に合わせている
+const STEPS: Record<'script' | LoadStep, { from: number; to: number; text: string }> = {
+  script: { from: 0, to: 15, text: 'エンジンのプログラムを読み込み中' },
+  download: { from: 15, to: 85, text: 'エンジン本体を読み込み中' },
+  start: { from: 85, to: 88, text: 'エンジンを起動中' },
+  extension: { from: 88, to: 100, text: 'Parquet を読む拡張を読み込み中' },
+};
+
+function showProgress(step: keyof typeof STEPS, ratio = 0) {
+  const { from, to, text } = STEPS[step];
+  const percent = Math.floor(from + (to - from) * ratio);
+  (progress.firstElementChild as HTMLElement).style.width = `${percent}%`;
+  setStatus('loading', `準備中 ${percent}%　${text}（ボタンはもう押せます）`);
 }
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = '') {
@@ -65,10 +84,11 @@ function newEntry(sql: string, question?: string): HTMLElement {
   return entry;
 }
 
-function systemLine(text: string, className = 'system') {
+// scroll を false にすると、足すだけで画面は動かさない（先頭のデータの概要を読んでいる人の邪魔をしない）
+function systemLine(text: string, className = 'system', scroll = true) {
   const entry = element('div', `entry ${className}`, text);
   log.append(entry);
-  scrollToEntry(entry);
+  if (scroll) scrollToEntry(entry);
 }
 
 // 表の 1 列の幅の上限は、端末の画面の幅から決める（はみ出した分は横に動かして見る）
@@ -187,15 +207,18 @@ function usePrepared(query: Query) {
 // ---- エンジンの読み込み ----
 
 async function startEngine() {
-  setStatus('loading', 'エンジンを読み込み中…（そのあいだも、ボタンのクエリは流せます）');
+  showProgress('script');
   try {
     const mod = await import('./engine');
-    const version = await mod.load((ratio) =>
-      setStatus('loading', `エンジンを読み込み中 ${Math.floor(ratio * 100)}%（そのあいだも、ボタンのクエリは流せます）`),
-    );
+    const version = await mod.load(showProgress);
     engine = mod;
     setStatus('ready', `準備 OK　ここからは${DEVICE}の中の DuckDB ${version} で動きます`);
-    systemLine(`DuckDB ${version}（DuckDB Wasm）の準備ができました。ここからは${DEVICE}の中で SQL が動きます。`);
+    // まだ何も流していなければ、先頭のデータの概要が見えたままにしておく
+    systemLine(
+      `DuckDB ${version}（DuckDB Wasm）の準備ができました。ここからは${DEVICE}の中で SQL が動きます。`,
+      'system',
+      history.length > 0,
+    );
     for (const sql of waiting.splice(0)) submit(sql);
   } catch (e) {
     console.error(e);
@@ -315,6 +338,8 @@ renderQueries();
 renderOtherWays();
 systemLine(
   `ボタンを押すと SQL が流れます。数字は書き換えられます（入力欄を${DEVICE === 'スマホ' ? 'タップ' : 'クリック'}すると数字が選ばれます）。`,
+  'system',
+  false,
 );
 // 先に画面を描いてから、エンジンの読み込みを始める
 requestAnimationFrame(() => setTimeout(startEngine, 0));

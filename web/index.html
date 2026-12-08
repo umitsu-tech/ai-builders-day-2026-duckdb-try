@@ -16,12 +16,38 @@
   <body>
     <header class="top">
       <h1>DuckDB をブラウザで試す</h1>
-      <p id="engine" class="engine" role="status" data-state="loading">エンジンを読み込み中…</p>
+      <p id="engine" class="engine" role="status" data-state="loading">準備中 0%　エンジンのプログラムを読み込み中（ボタンはもう押せます）</p>
+      <div id="progress" class="progress" aria-hidden="true"><div></div></div>
     </header>
 
     <main class="layout">
       <section id="terminal" class="terminal" aria-label="DuckDB の画面">
-        <div id="log" class="log" aria-live="polite"></div>
+        <div id="log" class="log" aria-live="polite">
+          <!-- 準備（約 8 秒）を待つあいだに読んでもらう、データの概要。準備のあとも、列の名前を見返せるよう残す -->
+          <section class="intro" aria-labelledby="intro-title">
+            <p class="intro-label">これから触るデータ</p>
+            <h2 id="intro-title">米国の沿岸の船の位置（2025-06-30 の 1 日分）</h2>
+            <!-- 日本語の文の途中で改行すると空白が入るので、1 つの段落は 1 行に書く -->
+            <p>AIS は、船が自分の位置や速さを数秒〜数分おきに電波で発信する仕組みです。米国の沿岸で受信した記録を、NOAA（アメリカ海洋大気庁）が公開しています。</p>
+            <ul class="facts">
+              <li><b>919 万</b>行</li>
+              <li><b>2.4 万</b>隻</li>
+              <li>Parquet <b>14.5MB</b></li>
+            </ul>
+            <dl class="columns">
+              <div><dt>ts</dt><dd>時刻（UTC）</dd></div>
+              <div><dt>hour</dt><dd>何時台か</dd></div>
+              <div><dt>flag</dt><dd>船の国籍</dd></div>
+              <div><dt>vessel_id</dt><dd>船の番号</dd></div>
+              <div><dt>vessel_name</dt><dd>船の名前</dd></div>
+              <div><dt>vessel_kind</dt><dd>船の種類</dd></div>
+              <div><dt>length</dt><dd>長さ（m）</dd></div>
+              <div><dt>sog</dt><dd>速さ（ノット）</dd></div>
+              <div><dt>lat, lon</dt><dd>緯度・経度</dd></div>
+            </dl>
+            <p><b>このあと試せること</b>　ボタンで、船の名前や国旗の TOP N、日本の船などを数えます。準備中も押せます（Lambda で動きます）。準備ができたら、自分で書いた SQL も流せます。</p>
+          </section>
+        </div>
         <form id="prompt" class="prompt">
           <label for="sql" class="ps">D</label>
           <textarea
@@ -71,8 +97,7 @@
         <a href="https://github.com/umitsu-tech/ai-builders-day-2026-duckdb-try">ソースコード</a>
       </p>
       <p>
-        データ: NOAA Office for Coastal Management「<a href="https://www.fisheries.noaa.gov/inport/item/77594">Nationwide Automatic Identification System 2025</a>」（MarineCadastre.gov）の 2025-06-30 の分を加工したもの。
-        NOAA の公式データではありません。船の識別番号は外し、位置は約 1km に丸めています。航海には使えません。
+        データ: NOAA Office for Coastal Management「<a href="https://www.fisheries.noaa.gov/inport/item/77594">Nationwide Automatic Identification System 2025</a>」（MarineCadastre.gov）の 2025-06-30 の分を加工したもの。NOAA の公式データではありません。船の識別番号は外し、位置は約 1km に丸めています。航海には使えません。
       </p>
       <p>
         表の罫線のフォントは JetBrains Mono（<a href="/fonts/OFL.txt">SIL Open Font License 1.1</a>）。

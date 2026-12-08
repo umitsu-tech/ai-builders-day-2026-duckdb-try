@@ -68,6 +68,26 @@ a {
   color: var(--error);
 }
 
+/* 準備の進み具合のバー。準備が終わったら隠す */
+.progress {
+  height: 3px;
+  margin-top: 6px;
+  background: var(--line);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.progress[hidden] {
+  display: none;
+}
+
+.progress > div {
+  width: 0;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.3s;
+}
+
 .layout {
   max-width: 1280px;
   margin: 0 auto;
@@ -99,6 +119,78 @@ a {
 
 .entry {
   margin-bottom: 14px;
+}
+
+/* ---- 端末の画面の先頭に置く、データの概要 ---- */
+
+.intro {
+  margin-bottom: 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.intro p {
+  margin: 6px 0 0;
+}
+
+.intro .intro-label {
+  margin: 0;
+  font-size: 0.7rem;
+  color: var(--dim);
+}
+
+.intro h2 {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.4;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.facts b {
+  color: var(--accent);
+  font-size: 0.95rem;
+}
+
+/* 列の名前と意味を、2 組ずつ並べる */
+.columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+  margin: 6px 0 0;
+}
+
+.columns div {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.columns dt {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.columns dd {
+  margin: 0;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .entry pre {

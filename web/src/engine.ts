@@ -43,8 +43,11 @@ function fileOf(url: string): string {
   return new URL(url, location.href).pathname.split('/').pop() ?? url;
 }
 
-/** エンジンを読み込む。onProgress には wasm の読み込みの進み具合（0〜1）が届く */
-export async function load(onProgress: (ratio: number) => void): Promise<string> {
+/** 準備の段階。本体（wasm）を読み込む → 起動する → Parquet を読む拡張を読み込む */
+export type LoadStep = 'download' | 'start' | 'extension';
+
+/** エンジンを読み込む。onProgress には、今の段階と、その段階の進み具合（0〜1）が届く */
+export async function load(onProgress: (step: LoadStep, ratio: number) => void): Promise<string> {
   const features = await duckdb.getPlatformFeatures();
   if (!features.wasmExceptions) {
     throw new Error('このブラウザは WebAssembly の例外処理に対応していません');
@@ -63,8 +66,9 @@ export async function load(onProgress: (ratio: number) => void): Promise<string>
   try {
     const db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), new Worker(blobUrl));
     await db.instantiate(new URL('duckdb-eh.wasm', base).href, null, (p) =>
-      onProgress(Math.min(1, p.bytesLoaded / __DUCKDB_WASM_SIZE__)),
+      onProgress('download', Math.min(1, p.bytesLoaded / __DUCKDB_WASM_SIZE__)),
     );
+    onProgress('start', 0);
     await db.open({
       query: { castDecimalToDouble: true },
       // 既定のままだと HTTP のファイルを丸ごと読みにいくことがあった（78MB の Parquet で確認）。
@@ -76,6 +80,7 @@ export async function load(onProgress: (ratio: number) => void): Promise<string>
       await db.registerFileURL(file, url, duckdb.DuckDBDataProtocol.HTTP, false);
     }
     conn = await db.connect();
+    onProgress('extension', 0);
     // Parquet を読む拡張も自分のサイトから取る（既定では extensions.duckdb.org から取りにいく）。
     // 最初のクエリで待たせないよう、ここで読み込んでおく
     const repository = new URL('/duckdb/extensions', location.href).href;
