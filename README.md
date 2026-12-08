@@ -57,6 +57,12 @@ curl https://install.duckdb.org | sh
 | `scripts/serve.mjs` | 手元の配信（wasm を br で返し、Range に答える） |
 | `infra/` | AWS CDK |
 
+### 同じ Parquet をほかの DuckDB から読む
+
+ページ（DuckDB Wasm）と軽量モード（Lambda）のほかにも、同じ Parquet に同じ SQL を投げられます。当日はやらない入り口（点線）が、どこまで確かめてあるかは図の下の注記に書いています。元の図は `docs/architecture.drawio`（draw.io）です。
+
+![同じ Parquet を、いろいろな DuckDB で読む](docs/architecture.png)
+
 ### エンジンを自分で配る
 
 - `@duckdb/duckdb-wasm@1.32.0`（中身は DuckDB v1.4.3）の eh のバンドル（`duckdb-eh.wasm` と worker）だけを、`/duckdb/1.32.0/` に置きます。jsDelivr などの CDN には頼りません
