@@ -1,0 +1,58 @@
+# AGENTS.md
+
+AI Builders Day 2026（2026-12-19）の LT「まだ間に合う！AI Builders Day から始める DuckDB 入門」で、会場の参加者がスマホや PC のブラウザから DuckDB を試すお試しのページです。決めたことは Issue #1 にあります。
+
+## 運用ルール
+
+- 作業の区切りごとに「現在の状況」を更新してコミットする
+- このリポジトリは公開です。個人の情報、勤め先、AWS のアカウント ID や ARN、チャットの文脈を、コード・README・Issue・PR・コミットに書かない
+- main に直接 push しない。`<種別>/<Issue番号>-<短い説明>` のブランチで作業し、PR から Issue を参照する。コミットメッセージは 1 行の日本語
+- AWS のリソースを作る・変える操作（`cdk deploy`、`cdk bootstrap`、S3 へのアップロードなど）は、`cdk diff` の差分を人が確かめてから行う
+- Python は uv で使う（`uv run scripts/...`、`uv run --with duckdb==2.0.1 python ...`）
+
+## 構成
+
+| 場所 | 中身 |
+| --- | --- |
+| `web/` | お試しのページ（Vite + TypeScript、フレームワークなし） |
+| `shared/queries.json` | 用意したクエリの一覧。ページと Lambda の両方が読む |
+| `lambda/handler.py` | 軽量モードの Lambda。クエリの ID と数字だけを受け取る |
+| `scripts/` | データを作るスクリプト、エンジンの準備（`engine.mjs`）、手元の配信（`serve.mjs`） |
+| `public/data/` | 配る Parquet（スクリプトで作り、リポジトリには入れない） |
+| `infra/` | AWS CDK（S3・CloudFront・ACM・Lambda） |
+
+## よく使うコマンド
+
+```sh
+npm ci
+npm run build          # 型チェック → エンジンの準備 → ビルド → wasm を br で圧縮
+npm run api            # 軽量モードの API を手元で動かす（8787 番）
+npm run preview        # dist/ を本番に近い形で配る（4173 番）
+npx cdk synth -c domainName=<サブドメイン>
+```
+
+## 気をつけること
+
+- DuckDB Wasm は `@duckdb/duckdb-wasm@1.32.0`（中身は DuckDB v1.4.3）。eh のバンドルだけを自分のサイトから配り、Parquet の拡張も `custom_extension_repository` で自分のサイトから読む
+- DuckDB Wasm の HTTP の読み方は `filesystem` の設定で明示している。既定のままだと Parquet を丸ごと読むことがあった
+- Parquet は `PARQUET_VERSION V1` で書く（ブラウザの DuckDB 1.4 系で読めるように）
+- DuckDB Wasm は続けて読むと先読みを 16KB → 4MB と伸ばし、クエリをまたいで続く。行グループを細かくしても読む量はあまり減らないので、ファイルを小さくするほうが効く（README の「読んだ量の出し方」）
+- `shared/queries.json` の SQL は、DuckDB 1.4（ブラウザ）と 2.0（Lambda）の両方で動く書き方にする
+- `vite preview` は Range のリクエストにも gzip で丸ごと返すことがあるので、手元の確認は `npm run preview`（`scripts/serve.mjs`）を使う
+
+## 現在の状況
+
+- 2026-12-06: ページ・軽量モードの Lambda・CDK を作り、PR #2 を出した。Codex のレビューの指摘（P2 が 3 件、P3 が 1 件）を直した。`cdk diff --all -c domainName=duckdb.example.com`（仮のドメイン）まで流した。`ap-northeast-1` と `us-east-1` は bootstrap 済み
+- 2026-12-06: AWS What's New の発表のデータ（reinvent.parquet）を外した。AWS のサイト規約が個人の利用だけを許しているため。配るデータは、ログインなしで公式の配布元から取れて、再配布してよいライセンスが明記されたものだけにする
+- 2026-12-06: スライドに iframe で埋め込めるよう、CloudFront のヘッダーのポリシーを独自のもの（X-Frame-Options なし）に替えた。決めたサブドメインで `cdk diff` を出し直した
+- 2026-12-06: データを NOAA の AIS（2025-06-30 の 1 日分、919 万行、14.5MB）に決めた（`scripts/fetch_ais.py`）。MMSI・IMO・コールサインを外し、緯度経度は 0.01°、時刻は分単位に丸める。ページは集計だけを見せる。出典と「NOAA の公式データではなく加工したもの」をページと README に書いた。用意したクエリ 10 本と、サブエージェントが書いた AI のクエリ 3 本を入れた
+- 2026-12-08: PR のブランチの履歴から reinvent.parquet を消した（force push 済み）。本番のサブドメインに `cdk deploy --all` した。ヘッドレスの Chrome（スマホの画面・Fast 4G）で、本番のページを確かめた
+  - 準備中のボタンは Lambda で返る。準備 OK まで約 8 秒
+  - 用意したクエリ 10 本と AI のクエリ 3 本が、ブラウザと Lambda の両方で動く
+  - 外部のサイトには行かない。別オリジンの iframe の中でも動く
+- 2026-12-08: 準備のあいだ（Fast 4G・CPU 4 倍遅くで約 9 秒）に、端末の画面の先頭にデータの概要（`web/index.html` の `.intro`）、ヘッダーに準備の進み具合のバーを出すようにした。概要は畳まずに残す（畳むと端末の画面が上にずれるのと、列の名前を見返せるように）。準備の内訳はプログラム 1.6 秒・本体 5.8 秒・起動 0.1 秒・拡張 0.9 秒で、バーの割り振りはこの比に合わせた（`web/src/main.ts` の `STEPS`）
+- 2026-12-08: 「スマホで見にくい」とのことで概要を削った。残すのは題・AIS の 1 文・数字の 1 行だけで、列の意味は `<details>` で閉じておく（開くとスマホでは 1 列）。「このあと試せること」は消し、ボタンの上の題はデータが 1 つのときは出さない（概要と重なるため）。入力欄の案内は「SQL を書いて実行」にした。390×664（iPhone の Safari の見える高さに近い）で、最初の画面にボタンの 2 段目まで入る
+- 2026-12-08: ヘッダーの文字を「準備中 64%」「準備 OK」だけにした（スマホで 1 行に収めるため）。段階の名前とバージョンは出さず、どこで動くかは端末の画面の「準備ができました」の行で伝える。バーは残す
+- 2026-12-08: 同じ Parquet をいろいろな DuckDB で読む構成図（`docs/architecture.drawio`・`.png`）を描いた。③ CLI と ④ uv の Python は、本番の URL のまま DuckDB 2.0.1 で読めた。⑧ は手元の CSV との JOIN を HTTPS の URL で確かめた。⑤ CloudShell・⑥ Athena・⑦ MCP と、⑧ の `s3://` は手元では試していない（MCP サーバーの起動と、自分の認証情報で S3 を読む試しは、自動モードの判定で止められた）。`aws login` の認証情報は、DuckDB の `credential_chain` では見つからなかった
+- 2026-12-08: 構成図を AWS の構成図の描き方に直した（中身は同じ）。draw.io の AWS のアイコン（`mxgraph.aws4`）を使い、AWS Cloud の中に Region（ap-northeast-1）の枠を置く。CloudFront はリージョンに属さないので、Region の外・AWS Cloud の中に置いた。S3 の枠に「非公開」と鍵のアイコンを付けた。会場のスマホ・PC と手元の PC（③④⑦⑧）は AWS の枠の外。draw.io の書き出しはときどき止まるので、終わらないときは止めてやり直す
+- 残り: スマホの実機での確認、PR のマージ（リュウキが決める）

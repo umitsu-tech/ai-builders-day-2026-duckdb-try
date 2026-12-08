@@ -1,0 +1,126 @@
+{
+  "datasets": [
+    {
+      "id": "ais",
+      "file": "ais.parquet",
+      "label": "米国の沿岸の船の位置（2025-06-30 の 1 日分）",
+      "source": "NOAA の AIS を加工したもの。NOAA の公式データではありません"
+    }
+  ],
+  "queries": [
+    {
+      "id": "ais_count",
+      "dataset": "ais",
+      "label": "何行ある？",
+      "sql": "SELECT count(*) AS points\nFROM 'ais.parquet';"
+    },
+    {
+      "id": "ais_describe",
+      "dataset": "ais",
+      "label": "列を見る",
+      "sql": "DESCRIBE SELECT * FROM 'ais.parquet';"
+    },
+    {
+      "id": "ais_peek",
+      "dataset": "ais",
+      "label": "中身を見る",
+      "sql": "SELECT ts, flag, vessel_name, vessel_kind, sog, length\nFROM 'ais.parquet'\nLIMIT {n};",
+      "param": {
+        "default": 5,
+        "min": 1,
+        "max": 50
+      }
+    },
+    {
+      "id": "ais_names",
+      "dataset": "ais",
+      "label": "船の名前 TOP N",
+      "sql": "SELECT vessel_name, count(*) AS points\nFROM 'ais.parquet'\nGROUP BY vessel_name\nORDER BY points DESC\nLIMIT {n};",
+      "param": {
+        "default": 10,
+        "min": 1,
+        "max": 50
+      }
+    },
+    {
+      "id": "ais_flags",
+      "dataset": "ais",
+      "label": "国旗 TOP N",
+      "sql": "SELECT flag, count(DISTINCT vessel_id) AS vessels\nFROM 'ais.parquet'\nGROUP BY flag\nORDER BY vessels DESC\nLIMIT {n};",
+      "param": {
+        "default": 10,
+        "min": 1,
+        "max": 50
+      }
+    },
+    {
+      "id": "ais_japan",
+      "dataset": "ais",
+      "label": "日本の船",
+      "sql": "SELECT vessel_name, vessel_kind, max(length) AS length_m,\n  count(*) AS points\nFROM 'ais.parquet'\nWHERE flag = 'Japan'\nGROUP BY ALL\nORDER BY length_m DESC NULLS LAST;"
+    },
+    {
+      "id": "ais_passenger",
+      "dataset": "ais",
+      "label": "長さ N m 以上の客船",
+      "sql": "SELECT DISTINCT vessel_name, length\nFROM 'ais.parquet'\nWHERE vessel_kind = 'passenger' AND length >= {n}\nORDER BY length DESC, vessel_name;",
+      "param": {
+        "default": 300,
+        "min": 50,
+        "max": 500
+      }
+    },
+    {
+      "id": "ais_hour",
+      "dataset": "ais",
+      "label": "UTC の N 時台に動いていた船",
+      "sql": "SELECT vessel_kind, count(DISTINCT vessel_id) AS vessels\nFROM 'ais.parquet'\nWHERE hour = {n} AND sog >= 1\nGROUP BY ALL\nORDER BY vessels DESC;",
+      "param": {
+        "default": 12,
+        "min": 0,
+        "max": 23
+      }
+    },
+    {
+      "id": "ais_fastest",
+      "dataset": "ais",
+      "label": "速い船 TOP N",
+      "sql": "-- 速さ（sog、ノット）は船が自分で送る値なので、誤差らしい値が上に来ることがあります\nSELECT vessel_name, vessel_kind, max(sog) AS knots\nFROM 'ais.parquet'\nGROUP BY vessel_id, vessel_name, vessel_kind\nORDER BY knots DESC NULLS LAST\nLIMIT {n};",
+      "param": {
+        "default": 10,
+        "min": 1,
+        "max": 50
+      }
+    },
+    {
+      "id": "ais_duck",
+      "dataset": "ais",
+      "label": "名前に DUCK が入る船",
+      "sql": "SELECT DISTINCT vessel_name\nFROM 'ais.parquet'\nWHERE regexp_matches(vessel_name, '\\bDUCK\\b')\nORDER BY ALL;"
+    },
+    {
+      "id": "ai_busy_hour",
+      "dataset": "ais",
+      "kind": "ai",
+      "label": "船が多く動いていた時間台",
+      "question": "船がいちばん多く動いていたのは、UTC の何時台？",
+      "sql": "SELECT hour, count(DISTINCT vessel_id) AS moving_vessels\nFROM 'ais.parquet'\nWHERE sog >= 1\nGROUP BY hour\nORDER BY moving_vessels DESC, hour;"
+    },
+    {
+      "id": "ai_speed_by_kind",
+      "dataset": "ais",
+      "kind": "ai",
+      "label": "種類ごとの平均の速さ",
+      "question": "船の種類ごとに、走っているときの平均の速さを教えて",
+      "sql": "SELECT vessel_kind,\n  round(avg(sog), 1) AS avg_knots,\n  round(avg(sog) * 1.852, 1) AS avg_kmh,\n  count(DISTINCT vessel_id) AS vessels\nFROM 'ais.parquet'\nWHERE sog >= 1 AND vessel_kind IS NOT NULL\nGROUP BY vessel_kind\nORDER BY avg_knots DESC;"
+    },
+    {
+      "id": "ai_claude_gemini",
+      "dataset": "ais",
+      "kind": "ai",
+      "label": "CLAUDE や GEMINI という名前の船",
+      "question": "名前に CLAUDE や GEMINI が入る船はある？",
+      "sql": "SELECT vessel_name, vessel_kind, flag, length AS length_m,\n  max(sog) AS max_knots\nFROM 'ais.parquet'\nWHERE vessel_name ILIKE '%CLAUDE%' OR vessel_name ILIKE '%GEMINI%'\nGROUP BY vessel_id, vessel_name, vessel_kind, flag, length\nORDER BY vessel_name, length_m DESC;"
+    }
+  ]
+}

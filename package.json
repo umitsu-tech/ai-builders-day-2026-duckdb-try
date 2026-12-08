@@ -1,0 +1,27 @@
+{
+  "name": "ai-builders-day-2026-duckdb-try",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node scripts/engine.mjs copy && vite",
+    "api": "uv run --with duckdb==2.0.1 python lambda/handler.py",
+    "build": "tsc --noEmit -p . && node scripts/engine.mjs copy && vite build && node scripts/engine.mjs brotli",
+    "preview": "node scripts/serve.mjs",
+    "cdk": "cdk"
+  },
+  "dependencies": {
+    "@duckdb/duckdb-wasm": "1.32.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "aws-cdk": "^2.1149.0",
+    "aws-cdk-lib": "^2.278.0",
+    "constructs": "^10.8.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}
