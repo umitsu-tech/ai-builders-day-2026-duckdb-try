@@ -33,7 +33,7 @@ npm run build          # 型チェック → エンジンの準備 → ビルド
 npm run api            # 軽量モードの API を手元で動かす（8787 番）
 npm run preview        # dist/ を本番に近い形で配る（4173 番）
 npx cdk synth -c domainName=<サブドメイン>
-npx cdk diff DuckdbTryLogMcp -c only=log-mcp   # ログ調査の MCP だけ（dist/ が無くてもよい）
+npx cdk diff DuckdbTryLogMcp -c only=log-mcp   # ログ調査の MCP（サイトとは別に作り・消す。dist/ が無くてもよい）
 uv run examples/log-agent/agent.py --sql "FROM owners"   # ログ調査の手元の例（--sql ならモデルを使わない）
 ```
 
@@ -68,4 +68,5 @@ uv run examples/log-agent/agent.py --sql "FROM owners"   # ログ調査の手元
 - 2026-12-13: ログ調査の MCP（Issue #3）を調べて、設計案を Issue に書いた。置き場所は AgentCore Gateway ＋ Lambda（Runtime はセッションの扱いで課金が膨らみやすい）、受け口は IAM 認証、ツールは自由な SQL を受ける 1 本。ALB のアクセスログ・CloudTrail・担当チームの CSV を、ビュー（`shared/log_views.sql`）経由で 1 本の SQL で JOIN する。サンプルの生成（`scripts/make_sample_logs.py`）を作り、手元で JOIN（137ms）と自由な SQL の守り（SELECT だけ・`allowed_directories`・`enable_external_access = false`・`lock_configuration`・interrupt）を確かめた。S3 は手元の模擬サーバー（moto）で試しただけ
 - 2026-12-13: ログ調査の MCP を作った（PR #4）。決めたこと: Lambda は S3 のログを httpfs で直接読む、サンプル（半分に減らして 3.2MB・3.7 万行）はリポジトリに入れる。構成図 `docs/log-mcp-architecture.drawio`・`.png` を描いた。手元の例（`examples/log-agent/agent.py`）を Bedrock（`jp.anthropic.claude-sonnet-4-6`）で 1 回流し、21 秒で筋書きどおりの答え（14:10 の checkout のデプロイ → 決済チーム）が出た。`cdk synth`・`cdk diff DuckdbTryLogMcp -c only=log-mcp` まで（deploy はまだ）
   - 次: diff を人が確かめてから deploy → 実機で Gateway の返り値（Lambda の dict が MCP の結果にどう出るか）、mcp-proxy-for-aws での接続、コールドスタートの秒数（httpfs の読み込みと S3 の 325 ファイル）を確かめる → デモの問いを何度か流して、ツールの説明とシステムプロンプトを詰める → 画面を録る
+- 2026-12-13: PR #4 のレビュー（Codex、P2 が 2 件・P3 が 1 件）を直した。query_logs の応答に上限（リストなどの要素は 50 個、値は 2 万個、JSON は 100,000 バイト、Python への変換も時間の上限に入れる）を付けた。ログ調査のスタックは `-c only=log-mcp` のときだけ作る（サイトの diff・destroy で httpfs を取りに行かない）。サンプルの gzip の mtime を 0 に固定し、作り直しても同じバイト列になるようにした
 - 残り: スマホの実機での確認、ログ調査の MCP の deploy と実機での確認

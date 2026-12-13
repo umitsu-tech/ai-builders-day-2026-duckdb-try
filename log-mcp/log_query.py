@@ -6,6 +6,8 @@ AWS の Lambda（log-mcp/handler.py）と、手元の例（examples/log-agent/ag
 - ビューを作ったあとに、ログの置き場所の外を読めないようにし（allowed_directories と
   enable_external_access）、設定も変えられないようにする（lock_configuration）
 - 時間（interrupt）・行数・メモリ・スレッドに上限を付ける
+- 応答の大きさにも上限を付ける（文字列の長さ、リストなどの要素の数、JSON 全体のバイト数）。
+  1 行に大きなリストを返す SQL（SELECT range(1000000) など）でも、Lambda の応答の上限（6MB）に届かないように
 """
 
 from __future__ import annotations
@@ -21,6 +23,9 @@ import duckdb
 
 SAMPLE_PREFIX = "sample-logs/"  # log_views.sql の中のパス。root に置き換えて使う
 MAX_CELL_CHARS = 500  # record（CloudTrail のレコード全体）のような長い値は切る
+MAX_ITEMS = 50  # 1 つのリスト・MAP・構造体から返す要素の数
+MAX_VALUES = 20_000  # 1 回の応答で返す値の数（入れ子の中も数える）
+MAX_RESULT_BYTES = 100_000  # 応答の JSON の大きさ。Lambda の応答の上限（6MB）より十分小さく、モデルが読める量にする
 
 
 def quote(value: str) -> str:
@@ -83,10 +88,18 @@ class LogQuery:
         con.execute(f"CREATE SECRET logs ({', '.join(parts)})")
 
     def run(self, sql: str) -> dict:
-        """SQL を 1 本流して、列と行を返す。失敗したときは error に理由を入れて返す（エージェントが読んで直せるように）。"""
+        """SQL を 1 本流して、列と行を返す。失敗したときは error に理由を入れて返す（エージェントが読んで直せるように）。
+
+        結果は 1 行ずつ取り出し、行数・値の数・バイト数のどれかが上限に届いたらそこで切る。
+        切ったときは truncated を true にし、notes に理由を書く。
+        """
         started = time.perf_counter()
         cur = self.con.cursor()  # 呼び出しごとに分ける（同時に呼ばれても混ざらない。設定とビューは共通）
+        # タイマーは取り出し終わるまで動かしておく（DuckDB は 1 行ずつ取り出すときに計算を進めるので、そこも時間の上限に入れる）
         timer = threading.Timer(self.timeout_seconds, cur.interrupt)
+        shrink = Shrinker()
+        rows: list[list] = []
+        truncated = False
         try:
             statements = cur.extract_statements(sql)
             if len(statements) != 1:
@@ -94,9 +107,34 @@ class LogQuery:
             if statements[0].type != duckdb.StatementType.SELECT:
                 return self._error(sql, started, f"SELECT だけを流せます（{statements[0].type.name} は流せません）")
             timer.start()
-            rel = cur.sql(sql)
-            columns = [{"name": name, "type": str(t)} for name, t in zip(rel.columns, rel.types)]
-            rows = rel.limit(self.max_rows + 1).fetchall()
+            cur.execute(sql)
+            columns = [{"name": d[0], "type": str(d[1])} for d in cur.description]
+            bytes_left = MAX_RESULT_BYTES - json_size(columns)
+            if bytes_left < MAX_RESULT_BYTES // 2:
+                return self._error(sql, started, f"列が多すぎます（{len(columns):,} 列）。列を絞ってください")
+            while (row := cur.fetchone()) is not None:
+                if len(rows) == self.max_rows:
+                    truncated = True
+                    shrink.notes.append(f"先頭の {self.max_rows} 行で切りました。続きは集計や WHERE で絞ってください")
+                    break
+                values = [shrink(v) for v in row]
+                bytes_left -= json_size(values) + 1
+                if bytes_left < 0:
+                    truncated = True
+                    shrink.notes.append(
+                        f"応答が {MAX_RESULT_BYTES:,} バイトを超えるので、先頭の {len(rows)} 行で切りました。列や行を絞ってください"
+                    )
+                    break
+                rows.append(values)
+                # Python の値に移す時間には DuckDB の interrupt が効かないので、1 行ごとに時間を見る
+                if time.perf_counter() - started > self.timeout_seconds:
+                    truncated = True
+                    shrink.notes.append(f"{self.timeout_seconds:g} 秒を超えたので、{len(rows)} 行目で切りました。列や行を絞ってください")
+                    break
+                if shrink.values_left <= 0:
+                    truncated = True
+                    shrink.notes.append(f"値が {MAX_VALUES:,} 個を超えるので、{len(rows)} 行目で切りました。列や行を絞ってください")
+                    break
         except duckdb.InterruptException:
             return self._error(sql, started, f"{self.timeout_seconds:g} 秒で止めました。期間や列を絞ってください")
         except duckdb.Error as e:
@@ -106,12 +144,15 @@ class LogQuery:
             cur.close()
         result = {
             "columns": columns,
-            "rows": [[to_json_value(v) for v in row] for row in rows[: self.max_rows]],
-            "row_count": min(len(rows), self.max_rows),
-            "truncated": len(rows) > self.max_rows,
+            "rows": rows,
+            "row_count": len(rows),
+            "truncated": truncated or shrink.cut_items,  # 長い文字列を切っただけのときは notes だけに書く
             "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
         }
-        log({"sql": sql, "rows": result["row_count"], "elapsed_ms": result["elapsed_ms"]})
+        notes = shrink.summary()
+        if notes:
+            result["notes"] = notes
+        log({"sql": sql, "rows": result["row_count"], "truncated": result["truncated"], "elapsed_ms": result["elapsed_ms"]})
         return result
 
     def _error(self, sql: str, started: float, message: str) -> dict:
@@ -120,22 +161,59 @@ class LogQuery:
         return {"error": message, "elapsed_ms": elapsed_ms}
 
 
-def to_json_value(value):
-    if value is None or isinstance(value, (bool, int, float)):
-        return value
-    if isinstance(value, str):
-        return value if len(value) <= MAX_CELL_CHARS else value[:MAX_CELL_CHARS] + "…"
-    if isinstance(value, datetime.datetime):
-        return value.isoformat(sep=" ")
-    if isinstance(value, (datetime.date, datetime.time)):
-        return value.isoformat()
-    if isinstance(value, decimal.Decimal):
-        return str(value)
-    if isinstance(value, (list, tuple)):
-        return [to_json_value(v) for v in value]
-    if isinstance(value, dict):
-        return {str(k): to_json_value(v) for k, v in value.items()}
-    return to_json_value(str(value))
+class Shrinker:
+    """結果の値を JSON にできる形にしながら、長い文字列と、要素の多いリスト・MAP・構造体を切る。"""
+
+    def __init__(self) -> None:
+        self.values_left = MAX_VALUES
+        self.cut_strings = False
+        self.cut_items = False
+        self.notes: list[str] = []
+
+    def __call__(self, value):
+        self.values_left -= 1
+        if self.values_left < 0:
+            return "…"
+        if value is None or isinstance(value, (bool, int, float)):
+            return value
+        if isinstance(value, str):
+            if len(value) <= MAX_CELL_CHARS:
+                return value
+            self.cut_strings = True
+            return value[:MAX_CELL_CHARS] + "…"
+        if isinstance(value, datetime.datetime):
+            return value.isoformat(sep=" ")
+        if isinstance(value, (datetime.date, datetime.time)):
+            return value.isoformat()
+        if isinstance(value, decimal.Decimal):
+            return str(value)
+        if isinstance(value, (list, tuple)):
+            items = [self(v) for v in value[:MAX_ITEMS]]
+            if len(value) > MAX_ITEMS:
+                self.cut_items = True
+                items.append(f"…（残り {len(value) - MAX_ITEMS:,} 個）")
+            return items
+        if isinstance(value, dict):
+            entries = list(value.items())
+            out = {str(k): self(v) for k, v in entries[:MAX_ITEMS]}
+            if len(entries) > MAX_ITEMS:
+                self.cut_items = True
+                out["…"] = f"残り {len(entries) - MAX_ITEMS:,} 個"
+            return out
+        return self(str(value))
+
+    def summary(self) -> list[str]:
+        notes = list(self.notes)
+        if self.cut_items:
+            notes.append(f"要素が {MAX_ITEMS} 個を超えるリスト・MAP・構造体は、先頭の {MAX_ITEMS} 個だけを返しました")
+        if self.cut_strings:
+            notes.append(f"{MAX_CELL_CHARS} 文字を超える文字列は、先頭だけを返しました")
+        return notes
+
+
+def json_size(value) -> int:
+    """JSON にしたときのバイト数。日本語を \\uXXXX にする書き方（いちばん長くなる）で数える。"""
+    return len(json.dumps(value))
 
 
 def log(entry: dict) -> None:
