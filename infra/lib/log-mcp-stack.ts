@@ -4,11 +4,14 @@ import { dirname, join, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import * as cdk from 'aws-cdk-lib';
 import * as agentcore from 'aws-cdk-lib/aws-bedrockagentcore';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
+import { HARNESS_ARN_PARAMETER } from './names';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const SAMPLE_LOGS = join(ROOT, 'sample-logs');
@@ -97,6 +100,9 @@ function toSchema(json: ToolSchemaJson): agentcore.SchemaDefinition {
  * ログ調査の MCP（AgentCore Gateway ＋ Lambda の DuckDB）。Issue #3。
  * サンプルのログ（sample-logs/）を非公開の S3 に置き、Lambda がそれを httpfs で取り込まずに読む。
  * Gateway の受け口は IAM 認証（SigV4）。呼べるのは bedrock-agentcore:InvokeGateway を持つ IAM の主体だけ。
+ *
+ * その道具を使うエージェント（AgentCore Harness）も、ここに置く。Issue #6。
+ * サイトの /agent/ のページから、中継の Lambda（サイトのスタック）を通して呼ぶ。
  */
 export class LogMcpStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: cdk.StackProps) {
@@ -188,11 +194,130 @@ export class LogMcpStack extends cdk.Stack {
       ]),
     });
 
+    // ---- エージェント（AgentCore Harness）。Issue #6 ----
+    // エージェントのループ（モデルを呼ぶ → 道具を選ぶ → 結果を返す）を AWS が動かす。モデルと道具を設定で決めるだけで、コードは置かない
+    const agent = JSON.parse(readFileSync(join(ROOT, 'shared/log_agent.json'), 'utf8')) as {
+      model: string;
+      systemPrompt: string;
+    };
+    const harnessName = 'duckdb_log_agent';
+    const harnessRole = new iam.Role(this, 'HarnessRole', {
+      assumedBy: new iam.ServicePrincipal('bedrock-agentcore.amazonaws.com'),
+      description: 'Execution role of the DuckDB log investigation agent (AgentCore Harness)',
+    });
+    // 公式ドキュメントの実行ロールの例から、使うもの（モデル・ログ・Gateway）だけを残した
+    harnessRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'BedrockModelInvocation',
+        actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+        resources: [
+          // jp. の推論プロファイルは、東京と大阪のどちらかのモデルに振り分ける
+          this.formatArn({ service: 'bedrock', resource: 'inference-profile', resourceName: agent.model }),
+          `arn:${this.partition}:bedrock:*::foundation-model/${agent.model.replace(/^jp\./, '')}*`,
+        ],
+      }),
+    );
+    harnessRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'ManagedImagePull', // Harness の実行環境（AWS が用意するコンテナ）を ECR Public から取る
+        actions: ['ecr-public:GetAuthorizationToken', 'sts:GetServiceBearerToken'],
+        resources: ['*'],
+      }),
+    );
+    harnessRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'Logs',
+        actions: ['logs:CreateLogGroup', 'logs:DescribeLogStreams', 'logs:CreateLogStream', 'logs:PutLogEvents'],
+        resources: [
+          this.formatArn({ service: 'logs', resource: 'log-group', resourceName: '/aws/bedrock-agentcore/runtimes/*', arnFormat: cdk.ArnFormat.COLON_RESOURCE_NAME }),
+        ],
+      }),
+    );
+    harnessRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'Observability',
+        actions: [
+          'logs:DescribeLogGroups',
+          'xray:PutTraceSegments',
+          'xray:PutTelemetryRecords',
+          'xray:GetSamplingRules',
+          'xray:GetSamplingTargets',
+        ],
+        resources: ['*'],
+      }),
+    );
+    harnessRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'Metrics',
+        actions: ['cloudwatch:PutMetricData'],
+        resources: ['*'],
+        conditions: { StringEquals: { 'cloudwatch:namespace': 'bedrock-agentcore' } },
+      }),
+    );
+    harnessRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'WorkloadIdentity',
+        actions: ['bedrock-agentcore:GetWorkloadAccessToken', 'bedrock-agentcore:GetWorkloadAccessTokenForJWT'],
+        resources: [
+          this.formatArn({ service: 'bedrock-agentcore', resource: 'workload-identity-directory', resourceName: 'default' }),
+          this.formatArn({
+            service: 'bedrock-agentcore',
+            resource: 'workload-identity-directory',
+            resourceName: `default/workload-identity/harness_${harnessName}-*`,
+          }),
+        ],
+      }),
+    );
+    // 道具は、この Gateway（query_logs）だけ
+    harnessRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'InvokeLogGateway',
+        actions: ['bedrock-agentcore:InvokeGateway'],
+        resources: [gateway.gatewayArn],
+      }),
+    );
+
+    const harness = new agentcore.CfnHarness(this, 'Harness', {
+      harnessName,
+      executionRoleArn: harnessRole.roleArn,
+      model: { bedrockModelConfig: { modelId: agent.model, maxTokens: 4096 } },
+      systemPrompt: [{ text: agent.systemPrompt }],
+      tools: [
+        {
+          type: 'agentcore_gateway',
+          name: 'logs',
+          config: { agentCoreGateway: { gatewayArn: gateway.gatewayArn, outboundAuth: { awsIam: {} } } },
+        },
+      ],
+      // 指定しないと、組み込みの道具（shell やファイルの読み書き）も使える。この Gateway の道具だけにする
+      allowedTools: ['@logs'],
+      // 指定しないと、会話を覚える Memory が作られて課金される。1 問ごとに答えるだけなので使わない
+      memory: { disabled: {} },
+      maxIterations: 8, // モデルを呼ぶ回数の上限（道具を何度も呼び続けないように）
+      timeoutSeconds: 120,
+      environment: {
+        agentCoreRuntimeEnvironment: {
+          // セッションの microVM は、アイドルのあいだもメモリの分が課金される。既定の 15 分を 1 分にする
+          lifecycleConfiguration: { idleRuntimeSessionTimeout: 60, maxLifetime: 900 },
+        },
+      },
+    });
+    // 権限（ロールのポリシー）と道具（Gateway のターゲット）ができてから作る
+    harness.node.addDependency(harnessRole, gateway);
+
+    // サイトの中継の Lambda は、この値を動くときに読む（スタックのあいだで値を直接参照しない）
+    new ssm.StringParameter(this, 'HarnessArnParameter', {
+      parameterName: HARNESS_ARN_PARAMETER,
+      stringValue: harness.attrArn,
+      description: 'ARN of the DuckDB log investigation agent (AgentCore Harness)',
+    });
+
     new cdk.CfnOutput(this, 'GatewayUrl', {
       value: gateway.gatewayUrl ?? '',
       description: 'examples/log-agent/agent.py --gateway に渡す MCP の URL',
     });
     new cdk.CfnOutput(this, 'LogBucketName', { value: bucket.bucketName });
     new cdk.CfnOutput(this, 'LogQueryFunctionName', { value: fn.functionName });
+    new cdk.CfnOutput(this, 'HarnessArn', { value: harness.attrArn });
   }
 }
