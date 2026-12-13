@@ -12,7 +12,7 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import type { Construct } from 'constructs';
-import { HARNESS_ARN_PARAMETER } from './names';
+import { HARNESS_ARN_PARAMETER, HARNESS_NAME } from './names';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const DIST = join(ROOT, 'dist');
@@ -203,11 +203,21 @@ export class SiteStack extends cdk.Stack {
         removalPolicy: cdk.RemovalPolicy.DESTROY,
       }),
     });
+    // InvokeHarness には InvokeHarness と InvokeAgentRuntime の両方が要り、どちらも Harness の ARN に対して許す
+    // （公式ドキュメント harness-security の「Required IAM permissions for callers」）
     agentFn.addToRolePolicy(
       new iam.PolicyStatement({
-        // InvokeHarness には、裏の Runtime を呼ぶ権限も要る
         actions: ['bedrock-agentcore:InvokeHarness', 'bedrock-agentcore:InvokeAgentRuntime'],
         resources: [this.formatArn({ service: 'bedrock-agentcore', resource: 'harness', resourceName: '*' })],
+      }),
+    );
+    // InvokeAgentRuntime が裏の Runtime の ARN で見られた場合に備えて、その Runtime にも許す。deploy のあとに実機で確かめる
+    agentFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['bedrock-agentcore:InvokeAgentRuntime'],
+        resources: [
+          this.formatArn({ service: 'bedrock-agentcore', resource: 'runtime', resourceName: `harness_${HARNESS_NAME}*` }),
+        ],
       }),
     );
     agentFn.addToRolePolicy(

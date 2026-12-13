@@ -11,7 +11,7 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
-import { HARNESS_ARN_PARAMETER } from './names';
+import { HARNESS_ARN_PARAMETER, HARNESS_NAME } from './names';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const SAMPLE_LOGS = join(ROOT, 'sample-logs');
@@ -200,7 +200,7 @@ export class LogMcpStack extends cdk.Stack {
       model: string;
       systemPrompt: string;
     };
-    const harnessName = 'duckdb_log_agent';
+    const harnessName = HARNESS_NAME;
     const harnessRole = new iam.Role(this, 'HarnessRole', {
       assumedBy: new iam.ServicePrincipal('bedrock-agentcore.amazonaws.com'),
       description: 'Execution role of the DuckDB log investigation agent (AgentCore Harness)',
