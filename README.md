@@ -176,6 +176,7 @@ npx cdk deploy --all -c domainName=<サブドメイン>
 
 ```sh
 npx cdk destroy --all -c domainName=<サブドメイン>
+npx cdk destroy DuckdbTryLogMcp -c only=log-mcp   # ログ調査の MCP を作ったとき
 ```
 
 S3 のバケットは中身ごと消えます。Cloudflare に足した 2 つの CNAME は手で消します。CDK が作る補助の Lambda（S3 の中身を消す、リージョンをまたいで値を渡す）のロググループが空のまま残ることがあります。費用はかかりませんが、気になればコンソールから消します。
@@ -195,7 +196,7 @@ LT の最後の「自分のエージェントにも DuckDB を組み込む」例
 | `examples/log-agent/agent.py` | エージェント。手元版と AWS 版（`--gateway`）を切り替える |
 | `infra/lib/log-mcp-stack.ts` | AWS CDK（S3・Lambda・AgentCore Gateway）。スタック名は `DuckdbTryLogMcp` |
 
-AWS 版は、AgentCore Gateway（受け口は IAM 認証）の Lambda ターゲットに `query_logs` を置きます。Gateway は呼んだ回数だけの課金（1,000 回で $0.005、検索は使わない）で、月の固定費はありません。Lambda と S3（約 3MB）も、デモで使う程度なら 1 円に届きません。費用の大半は、エージェントが使う Bedrock のモデルのトークンです。`npx cdk destroy --all` でほかのスタックと一緒に消えます。
+AWS 版は、AgentCore Gateway（受け口は IAM 認証）の Lambda ターゲットに `query_logs` を置きます。Gateway は呼んだ回数だけの課金（1,000 回で $0.005、検索は使わない）で、月の固定費はありません。Lambda と S3（約 3MB）も、デモで使う程度なら 1 円に届きません。費用の大半は、エージェントが使う Bedrock のモデルのトークンです。サイトとは別のスタックなので、作るときも消すときも `-c only=log-mcp` を付けます（`npx cdk destroy DuckdbTryLogMcp -c only=log-mcp`）。サイトだけの `cdk diff` や `cdk destroy` では、ログ調査の Lambda を組み立てません。
 
 ## ライセンス
 
