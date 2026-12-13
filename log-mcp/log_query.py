@@ -118,6 +118,13 @@ class LogQuery:
                     shrink.notes.append(f"先頭の {self.max_rows} 行で切りました。続きは集計や WHERE で絞ってください")
                     break
                 values = [shrink(v) for v in row]
+                # 値の数の上限に届かない行だけを足す（届いた行は "…" で埋まっているので外す）
+                if shrink.values_left < 0:
+                    truncated = True
+                    shrink.notes.append(
+                        f"値が {MAX_VALUES:,} 個を超えるので、先頭の {len(rows)} 行で切りました。列や行を絞ってください"
+                    )
+                    break
                 bytes_left -= json_size(values) + 1
                 if bytes_left < 0:
                     truncated = True
@@ -130,10 +137,6 @@ class LogQuery:
                 if time.perf_counter() - started > self.timeout_seconds:
                     truncated = True
                     shrink.notes.append(f"{self.timeout_seconds:g} 秒を超えたので、{len(rows)} 行目で切りました。列や行を絞ってください")
-                    break
-                if shrink.values_left <= 0:
-                    truncated = True
-                    shrink.notes.append(f"値が {MAX_VALUES:,} 個を超えるので、{len(rows)} 行目で切りました。列や行を絞ってください")
                     break
         except duckdb.InterruptException:
             return self._error(sql, started, f"{self.timeout_seconds:g} 秒で止めました。期間や列を絞ってください")
