@@ -1,0 +1,139 @@
+/**
+ * ログ調査のエージェント（AgentCore Harness）の中継。Issue #6。
+ *
+ * サイトの /agent/ のページ → CloudFront（Basic 認証・OAC）→ この Lambda（Function URL）→ InvokeHarness。
+ * ブラウザから Harness を直接呼ばず、ここで問いだけを受け取る。モデルや道具の上書き（InvokeHarness で
+ * できる）を、ページの側から渡せないようにするため。
+ *
+ * Harness のイベントを、1 行に 1 つの JSON（NDJSON）にして、出たそばから流す（Lambda の応答のストリーミング）。
+ *   {"type":"tool","sql":"..."}                       エージェントが query_logs を呼んだ
+ *   {"type":"result","rows":3,"ms":123}               その結果（error のときは "error"）
+ *   {"type":"text","text":"..."}                      答えの文字（少しずつ届く）
+ *   {"type":"usage","input":1234,"output":567}        トークンの数
+ *   {"type":"done","reason":"end_turn"} / {"type":"error","message":"..."}
+ */
+import { randomUUID } from 'node:crypto';
+import type { Writable } from 'node:stream';
+import { BedrockAgentCoreClient, InvokeHarnessCommand } from '@aws-sdk/client-bedrock-agentcore';
+import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
+
+// Lambda の Node.js のランタイムが用意する、応答をストリーミングするための関数
+declare const awslambda: {
+  streamifyResponse(
+    handler: (event: FunctionUrlEvent, responseStream: Writable) => Promise<void>,
+  ): (event: FunctionUrlEvent, responseStream: Writable) => Promise<void>;
+  HttpResponseStream: {
+    from(stream: Writable, metadata: { statusCode: number; headers: Record<string, string> }): Writable;
+  };
+};
+
+interface FunctionUrlEvent {
+  queryStringParameters?: Record<string, string | undefined>;
+}
+
+const MAX_QUESTION = 500;
+const PING_MS = 10_000; // CloudFront は 60 秒なにも届かないと切るので、モデルが考えているあいだも空の行を流す
+
+const agentcore = new BedrockAgentCoreClient({});
+const ssm = new SSMClient({});
+let harnessArn: string | undefined;
+
+/** Harness の ARN は、ログ調査のスタックが SSM に書く。温かいあいだは使い回す */
+async function getHarnessArn(): Promise<string> {
+  if (!harnessArn) {
+    const res = await ssm.send(new GetParameterCommand({ Name: process.env.HARNESS_ARN_PARAMETER }));
+    harnessArn = res.Parameter?.Value;
+    if (!harnessArn) throw new Error('Harness の ARN がありません');
+  }
+  return harnessArn;
+}
+
+/** query_logs の結果（Lambda が返した JSON）から、行数と時間かエラーを取り出す */
+function summarizeResult(text: string): { rows?: number; ms?: number; error?: string } {
+  try {
+    const body = JSON.parse(text) as { row_count?: number; elapsed_ms?: number; error?: string };
+    if (body.error) return { error: String(body.error).slice(0, 300) };
+    if (typeof body.row_count === 'number') return { rows: body.row_count, ms: body.elapsed_ms };
+  } catch {
+    // JSON でないときは、そのまま短く出す
+  }
+  return { error: text.slice(0, 300) };
+}
+
+export const handler = awslambda.streamifyResponse(async (event, responseStream) => {
+  const out = awslambda.HttpResponseStream.from(responseStream, {
+    statusCode: 200,
+    headers: { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' },
+  });
+  const send = (message: Record<string, unknown>) => out.write(`${JSON.stringify(message)}\n`);
+  const ping = setInterval(() => send({ type: 'ping' }), PING_MS);
+  try {
+    const question = (event.queryStringParameters?.q ?? '').trim();
+    if (!question || question.length > MAX_QUESTION) {
+      send({ type: 'error', message: `問いを 1〜${MAX_QUESTION} 文字で入れてください` });
+      return;
+    }
+    const res = await agentcore.send(
+      new InvokeHarnessCommand({
+        harnessArn: await getHarnessArn(),
+        runtimeSessionId: randomUUID(), // 1 問ごとに新しいセッション（前の問いは覚えない）
+        messages: [{ role: 'user', content: [{ text: question }] }],
+      }),
+    );
+
+    // 道具の呼び出しと結果は、いくつかのイベントに分かれて届く。ブロックの番号ごとに集めて、終わったら 1 つにして流す
+    const toolInputs = new Map<number, string>();
+    const toolResults = new Map<number, string>();
+    const usage = { input: 0, output: 0 };
+    let reason = '';
+    for await (const ev of res.stream ?? []) {
+      if (ev.contentBlockStart) {
+        const { contentBlockIndex: i = -1, start } = ev.contentBlockStart;
+        if (start?.toolUse) toolInputs.set(i, '');
+        if (start?.toolResult) toolResults.set(i, '');
+      } else if (ev.contentBlockDelta) {
+        const { contentBlockIndex: i = -1, delta } = ev.contentBlockDelta;
+        if (delta?.text) send({ type: 'text', text: delta.text });
+        if (delta?.toolUse && toolInputs.has(i)) toolInputs.set(i, toolInputs.get(i) + (delta.toolUse.input ?? ''));
+        if (delta?.toolResult && toolResults.has(i)) {
+          for (const part of delta.toolResult) {
+            const piece = part.text ?? (part.json !== undefined ? JSON.stringify(part.json) : '');
+            toolResults.set(i, toolResults.get(i) + piece);
+          }
+        }
+      } else if (ev.contentBlockStop) {
+        const i = ev.contentBlockStop.contentBlockIndex ?? -1;
+        if (toolInputs.has(i)) {
+          let sql = toolInputs.get(i) ?? '';
+          try {
+            sql = (JSON.parse(sql) as { sql?: string }).sql ?? sql;
+          } catch {
+            // 入力が JSON でないときは、そのまま出す
+          }
+          send({ type: 'tool', sql });
+          toolInputs.delete(i);
+        }
+        if (toolResults.has(i)) {
+          send({ type: 'result', ...summarizeResult(toolResults.get(i) ?? '') });
+          toolResults.delete(i);
+        }
+      } else if (ev.messageStop) {
+        reason = ev.messageStop.stopReason ?? reason;
+      } else if (ev.metadata?.usage) {
+        usage.input += ev.metadata.usage.inputTokens ?? 0;
+        usage.output += ev.metadata.usage.outputTokens ?? 0;
+      } else if (ev.runtimeClientError || ev.internalServerException || ev.validationException) {
+        const err = ev.runtimeClientError ?? ev.internalServerException ?? ev.validationException;
+        send({ type: 'error', message: String(err?.message ?? 'エージェントでエラーが起きました').slice(0, 500) });
+      }
+    }
+    if (usage.input || usage.output) send({ type: 'usage', ...usage });
+    send({ type: 'done', reason });
+  } catch (e) {
+    console.error(e);
+    send({ type: 'error', message: String((e as Error).message ?? e).slice(0, 500) });
+  } finally {
+    clearInterval(ping);
+    out.end();
+  }
+});

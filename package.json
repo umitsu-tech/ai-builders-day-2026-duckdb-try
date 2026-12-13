@@ -16,6 +16,8 @@
     "@duckdb/duckdb-wasm": "1.32.0"
   },
   "devDependencies": {
+    "@aws-sdk/client-bedrock-agentcore": "^3.1189.0",
+    "@aws-sdk/client-ssm": "^3.1189.0",
     "@types/node": "^26.6.11",
     "aws-cdk": "^2.1149.0",
     "aws-cdk-lib": "^2.278.0",

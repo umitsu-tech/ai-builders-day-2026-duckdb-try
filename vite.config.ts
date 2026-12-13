@@ -24,6 +24,10 @@ export default defineConfig({
     outDir: '../dist',
     emptyOutDir: true,
     target: 'es2022',
+    // ページは 2 つ。お試しのページと、ログ調査のエージェントのページ（/agent/、Issue #6）
+    rolldownOptions: {
+      input: { main: `${root}web/index.html`, agent: `${root}web/agent/index.html` },
+    },
   },
   define: {
     __DUCKDB_WASM_VERSION__: JSON.stringify(duckdbVersion),

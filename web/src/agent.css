@@ -1,0 +1,106 @@
+/* ログ調査のエージェントのページ（/agent/）。色と見出しは style.css（お試しのページ）のものを使う */
+
+/* 本文の幅（960px）に見出しをそろえる */
+.top {
+  max-width: 960px;
+}
+
+.agent {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 0 16px 32px;
+}
+
+.agent-note {
+  margin: 4px 0 16px;
+  font-size: 0.9rem;
+  color: var(--dim);
+}
+
+.agent-ask {
+  display: grid;
+  gap: 8px;
+}
+
+.agent-ask label {
+  font-size: 0.85rem;
+  color: var(--dim);
+}
+
+.agent-ask textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
+.agent-ask .run {
+  justify-self: start;
+}
+
+.agent-ask .run:disabled {
+  opacity: 0.5;
+}
+
+.agent-heading {
+  margin: 24px 0 8px;
+  font-size: 1rem;
+}
+
+.agent-steps {
+  margin: 0;
+  padding-left: 1.6em;
+}
+
+.agent-steps li {
+  margin-bottom: 12px;
+}
+
+/* エージェントが書いた SQL。長い行は横に送らず折り返す（会場の画面で全部見えるように） */
+.agent-steps pre {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.agent-result {
+  margin: 4px 0 0;
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  color: var(--ok);
+}
+
+.agent-answer {
+  padding: 12px 14px;
+  border-left: 3px solid var(--accent);
+  background: var(--panel);
+  min-height: 3em;
+}
+
+/* 答えは箇条書きのテキストで届くので、改行をそのまま見せる */
+.agent-text {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.agent-error,
+.agent-result.agent-error {
+  color: var(--error);
+}
+
+.agent-usage {
+  margin: 6px 0 0;
+  font-size: 0.8rem;
+  color: var(--dim);
+}
