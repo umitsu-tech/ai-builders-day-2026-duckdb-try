@@ -51,7 +51,8 @@ uv run examples/log-agent/agent.py --sql "FROM owners"   # ログ調査の手元
 - ログ調査の Lambda は httpfs の拡張（linux_arm64、約 26MB）をパッケージに入れて読む（`.cache/duckdb-extensions/` に取っておく）。Lambda の中ではネットから拡張を入れない
 - AgentCore Gateway の L2 は、認証を指定しないと Cognito を作り、プロトコルを指定しないとツールの検索（semantic search）を付ける。どちらも明示している
 - AgentCore Harness（`CfnHarness`、L2 は無い）は、`memory` を省くと Memory を作り、`allowedTools` を省くと組み込みの道具（shell など）も使わせる。どちらも明示している（`memory: { disabled: {} }`、`allowedTools: ['@logs']`）
-- InvokeHarness には `bedrock-agentcore:InvokeHarness` と `InvokeAgentRuntime` の両方が要る。セッション ID は 33〜100 文字（UUID でよい）
+- InvokeHarness には `bedrock-agentcore:InvokeHarness` と `InvokeAgentRuntime` の両方が要り、ドキュメントではどちらも Harness の ARN に効く。念のため `InvokeAgentRuntime` は裏の Runtime（`runtime/harness_duckdb_log_agent*`）にも許している（deploy のあとに確かめる）。セッション ID は 33〜100 文字（UUID でよい）
+- `/agent/api/*` は POST で、CloudFront Functions が同じページからのものだけを通す（Origin と Sec-Fetch-Site）。関数 URL の OAC に POST するには、ブラウザが本文の SHA-256 を `x-amz-content-sha256` で送り、オリジンリクエストポリシーは `AllViewerExceptHostHeader` にする
 - サイトとログ調査のスタックは値を直接参照しない。Harness の ARN は SSM（`/duckdb-try/log-agent/harness-arn`）を通す（`infra/lib/names.ts`）
 - `/agent/` の Basic 認証の値は CloudFront の KeyValueStore（キー `authorization`）に deploy のあとで手で入れる。リポジトリに書かない
 - このアカウントの Bedrock では `jp.anthropic.claude-sonnet-5-5` は使えなかった（AccessDenied）。手元の例の既定は `jp.anthropic.claude-sonnet-4-6`
@@ -78,4 +79,5 @@ uv run examples/log-agent/agent.py --sql "FROM owners"   # ログ調査の手元
 - 2026-12-13: PR #4 のレビュー（Codex、P2 が 2 件・P3 が 1 件）を直した。query_logs の応答に上限（リストなどの要素は 50 個、値は 2 万個、JSON は 100,000 バイト、Python への変換も時間の上限に入れる）を付けた。ログ調査のスタックは `-c only=log-mcp` のときだけ作る（サイトの diff・destroy で httpfs を取りに行かない）。サンプルの gzip の mtime を 0 に固定し、作り直しても同じバイト列になるようにした
 - 2026-12-13: ログ調査のエージェントを AgentCore Harness に置き、サイトに `/agent/` のページを足した（Issue #6）。中継の Lambda は Node.js で応答をストリーミングし、守りは CloudFront Functions の Basic 認証（値は KeyValueStore）。PR #5 の Codex の P3（値の数の上限を行を足す前に見る）も直した。`cdk diff` は、サイト（本番のドメイン。本番の Parquet を公開の URL から取ってビルド）とログ調査のスタックの両方で流した（deploy はまだ）
   - 次: diff を人が確かめてから deploy（ログ調査 → サイト → KeyValueStore に値）→ 実機で確かめる: `jp.` の推論プロファイルが Harness で使えるか、CloudFront 経由のストリーミング、Basic 認証と OAC の署名の両立、Gateway の結果が Harness のストリームにどう出るか
+- 2026-12-13: PR #7 の Codex のレビュー（P1 が 1 件・P2 が 3 件・P3 が 1 件）を直した。問い合わせを POST にして同じページからのものだけを通す、`InvokeAgentRuntime` を裏の Runtime にも許す、Harness の ARN のキャッシュを 1 分にする（見つからないときは読み直す）、SQL と結果を呼び出しの ID で対応させる、上限で止まったら「止まりました」にする。構成図 `docs/architecture-agent.drawio`・`.png` を描いた（PR #8）
 - 残り: スマホの実機での確認、ログ調査の MCP とエージェントの deploy と実機での確認
