@@ -43,6 +43,7 @@ duckdb -c ".read shared/log_views.sql" -c "FROM owners"
 ```sh
 npx cdk diff   DuckdbTryLogMcp -c only=log-mcp
 npx cdk deploy DuckdbTryLogMcp -c only=log-mcp
+# 消すとき: npx cdk destroy DuckdbTryLogMcp -c only=log-mcp
 
 # 出力の GatewayUrl を渡す（Gateway は IAM 認証。手元の AWS の資格情報で SigV4 の署名をする）
 uv run examples/log-agent/agent.py --gateway https://<id>.gateway.bedrock-agentcore.ap-northeast-1.amazonaws.com/mcp
@@ -58,6 +59,7 @@ uv run examples/log-agent/agent.py --gateway https://<id>.gateway.bedrock-agentc
 - ビューを作ったあとに、ログの置き場所の外を読めないようにする（`allowed_directories`、`enable_external_access = false`）。`/etc/passwd` や `/proc/self/environ`、別の S3 バケット、`https://` は Permission Error になる
 - 設定を変えられないようにする（`lock_configuration = true`）。拡張もネットから入れない
 - 20 秒で止める（`interrupt`）。返すのは 100 行まで
+- 応答の大きさにも上限を付ける（リスト・MAP・構造体の要素は 50 個、値は全部で 2 万個、JSON は 100,000 バイトまで）。切ったときは `truncated` を true にし、`notes` に理由を書く
 - Lambda の IAM ロールは、ログのバケットを読むことだけを許す
 
 本番のログで使うなら、ログの中身（User-Agent など）に書かれた文によるプロンプトインジェクションや個人情報、ログが大きいときの読む量（日付のパスで絞る、Parquet にまとめ直す、Athena と使い分ける）も考えてください。
