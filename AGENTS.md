@@ -16,7 +16,10 @@ AI Builders Day 2026（2026-12-19）の LT「まだ間に合う！AI Builders Da
 | --- | --- |
 | `web/` | お試しのページ（Vite + TypeScript、フレームワークなし） |
 | `shared/queries.json` | 用意したクエリの一覧。ページと Lambda の両方が読む |
-| `shared/log_views.sql` | ログ調査のビュー（ALB・CloudTrail・担当チームの CSV）。Issue #3 |
+| `shared/log_views.sql`・`shared/log_tool.json` | ログ調査のビュー（ALB・CloudTrail・担当チームの CSV）と、ツール `query_logs` の説明。Issue #3 |
+| `log-mcp/` | ログ調査の Lambda（AgentCore Gateway のターゲット）。`log_query.py` は手元の例と共通 |
+| `examples/log-agent/` | ログ調査のエージェント（Strands Agents）。手元版と AWS 版（`--gateway`） |
+| `sample-logs/` | ログ調査のサンプル（`scripts/make_sample_logs.py` の出力。リポジトリに入れている） |
 | `lambda/handler.py` | 軽量モードの Lambda。クエリの ID と数字だけを受け取る |
 | `scripts/` | データを作るスクリプト、エンジンの準備（`engine.mjs`）、手元の配信（`serve.mjs`） |
 | `public/data/` | 配る Parquet（スクリプトで作り、リポジトリには入れない） |
@@ -30,6 +33,8 @@ npm run build          # 型チェック → エンジンの準備 → ビルド
 npm run api            # 軽量モードの API を手元で動かす（8787 番）
 npm run preview        # dist/ を本番に近い形で配る（4173 番）
 npx cdk synth -c domainName=<サブドメイン>
+npx cdk diff DuckdbTryLogMcp -c only=log-mcp   # ログ調査の MCP だけ（dist/ が無くてもよい）
+uv run examples/log-agent/agent.py --sql "FROM owners"   # ログ調査の手元の例（--sql ならモデルを使わない）
 ```
 
 ## 気をつけること
@@ -40,6 +45,9 @@ npx cdk synth -c domainName=<サブドメイン>
 - DuckDB Wasm は続けて読むと先読みを 16KB → 4MB と伸ばし、クエリをまたいで続く。行グループを細かくしても読む量はあまり減らないので、ファイルを小さくするほうが効く（README の「読んだ量の出し方」）
 - `shared/queries.json` の SQL は、DuckDB 1.4（ブラウザ）と 2.0（Lambda）の両方で動く書き方にする
 - duckdb 2.0 の Python では relation に `fetchmany()` が無い。先頭だけ取るときは `rel.limit(n).fetchall()`
+- ログ調査の Lambda は httpfs の拡張（linux_arm64、約 26MB）をパッケージに入れて読む（`.cache/duckdb-extensions/` に取っておく）。Lambda の中ではネットから拡張を入れない
+- AgentCore Gateway の L2 は、認証を指定しないと Cognito を作り、プロトコルを指定しないとツールの検索（semantic search）を付ける。どちらも明示している
+- このアカウントの Bedrock では `jp.anthropic.claude-sonnet-5-5` は使えなかった（AccessDenied）。手元の例の既定は `jp.anthropic.claude-sonnet-4-6`
 - `vite preview` は Range のリクエストにも gzip で丸ごと返すことがあるので、手元の確認は `npm run preview`（`scripts/serve.mjs`）を使う
 
 ## 現在の状況
@@ -58,6 +66,6 @@ npx cdk synth -c domainName=<サブドメイン>
 - 2026-12-08: 同じ Parquet をいろいろな DuckDB で読む構成図（`docs/architecture.drawio`・`.png`）を描いた。③ CLI と ④ uv の Python は、本番の URL のまま DuckDB 2.0.1 で読めた。⑧ は手元の CSV との JOIN を HTTPS の URL で確かめた。⑤ CloudShell・⑥ Athena・⑦ MCP と、⑧ の `s3://` は手元では試していない（MCP サーバーの起動と、自分の認証情報で S3 を読む試しは、自動モードの判定で止められた）。`aws login` の認証情報は、DuckDB の `credential_chain` では見つからなかった
 - 2026-12-08: 構成図を AWS の構成図の描き方に直した（中身は同じ）。draw.io の AWS のアイコン（`mxgraph.aws4`）を使い、AWS Cloud の中に Region（ap-northeast-1）の枠を置く。CloudFront はリージョンに属さないので、Region の外・AWS Cloud の中に置いた。S3 の枠に「非公開」と鍵のアイコンを付けた。会場のスマホ・PC と手元の PC（③④⑦⑧）は AWS の枠の外。draw.io の書き出しはときどき止まるので、終わらないときは止めてやり直す
 - 2026-12-13: ログ調査の MCP（Issue #3）を調べて、設計案を Issue に書いた。置き場所は AgentCore Gateway ＋ Lambda（Runtime はセッションの扱いで課金が膨らみやすい）、受け口は IAM 認証、ツールは自由な SQL を受ける 1 本。ALB のアクセスログ・CloudTrail・担当チームの CSV を、ビュー（`shared/log_views.sql`）経由で 1 本の SQL で JOIN する。サンプルの生成（`scripts/make_sample_logs.py`）を作り、手元で JOIN（137ms）と自由な SQL の守り（SELECT だけ・`allowed_directories`・`enable_external_access = false`・`lock_configuration`・interrupt）を確かめた。S3 は手元の模擬サーバー（moto）で試しただけ
-  - 未決: Lambda が読むログの場所（S3 を httpfs で読むか、パッケージに入れるか）、サンプル（約 6MB）をリポジトリに入れるか
-  - 次: 手元の例（`examples/log-agent/`）、Lambda、CDK のスタック → `cdk diff` を見てから deploy → 実機で Gateway の返り値とコールドスタートを確かめる
-- 残り: スマホの実機での確認、ログ調査の MCP（Issue #3）の実装
+- 2026-12-13: ログ調査の MCP を作った（PR #4）。決めたこと: Lambda は S3 のログを httpfs で直接読む、サンプル（半分に減らして 3.2MB・3.7 万行）はリポジトリに入れる。構成図 `docs/log-mcp-architecture.drawio`・`.png` を描いた。手元の例（`examples/log-agent/agent.py`）を Bedrock（`jp.anthropic.claude-sonnet-4-6`）で 1 回流し、21 秒で筋書きどおりの答え（14:10 の checkout のデプロイ → 決済チーム）が出た。`cdk synth`・`cdk diff DuckdbTryLogMcp -c only=log-mcp` まで（deploy はまだ）
+  - 次: diff を人が確かめてから deploy → 実機で Gateway の返り値（Lambda の dict が MCP の結果にどう出るか）、mcp-proxy-for-aws での接続、コールドスタートの秒数（httpfs の読み込みと S3 の 325 ファイル）を確かめる → デモの問いを何度か流して、ツールの説明とシステムプロンプトを詰める → 画面を録る
+- 残り: スマホの実機での確認、ログ調査の MCP の deploy と実機での確認

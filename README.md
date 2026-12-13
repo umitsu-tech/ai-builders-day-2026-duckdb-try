@@ -180,6 +180,23 @@ npx cdk destroy --all -c domainName=<サブドメイン>
 
 S3 のバケットは中身ごと消えます。Cloudflare に足した 2 つの CNAME は手で消します。CDK が作る補助の Lambda（S3 の中身を消す、リージョンをまたいで値を渡す）のロググループが空のまま残ることがあります。費用はかかりませんが、気になればコンソールから消します。
 
+## ログ調査の MCP（AI のデモ）
+
+LT の最後の「自分のエージェントにも DuckDB を組み込む」例です。Strands Agents のエージェントに「5xx が増えたのはいつ、どのパス？ 直前に誰が何を変えた？」と聞くと、DuckDB が ALB のアクセスログ（スペース区切りの gzip）・CloudTrail（gzip の JSON）・担当チームの表（CSV）を、取り込まずに 1 本の SQL でつないで答えます。手元で動かす方法は [examples/log-agent/README.md](examples/log-agent/README.md) にあります。
+
+![ログ調査の MCP](docs/log-mcp-architecture.png)
+
+| 場所 | 中身 |
+| --- | --- |
+| `sample-logs/` | 本物と同じ形式で作ったサンプルのログ（`uv run scripts/make_sample_logs.py` で同じものを作り直せる） |
+| `shared/log_views.sql` | 3 つのビュー（`alb`・`cloudtrail`・`owners`） |
+| `shared/log_tool.json` | ツール（`query_logs`）の名前・説明・引数。Gateway と手元の例の両方が使う |
+| `log-mcp/` | Lambda（`handler.py`）と、手元の例と共通の中身（`log_query.py`。DuckDB の接続と自由な SQL の守り） |
+| `examples/log-agent/agent.py` | エージェント。手元版と AWS 版（`--gateway`）を切り替える |
+| `infra/lib/log-mcp-stack.ts` | AWS CDK（S3・Lambda・AgentCore Gateway）。スタック名は `DuckdbTryLogMcp` |
+
+AWS 版は、AgentCore Gateway（受け口は IAM 認証）の Lambda ターゲットに `query_logs` を置きます。Gateway は呼んだ回数だけの課金（1,000 回で $0.005、検索は使わない）で、月の固定費はありません。Lambda と S3（約 3MB）も、デモで使う程度なら 1 円に届きません。費用の大半は、エージェントが使う Bedrock のモデルのトークンです。`npx cdk destroy --all` でほかのスタックと一緒に消えます。
+
 ## ライセンス
 
 - 表の罫線のフォント `public/fonts/jetbrains-mono-box.woff2` は、[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) から英数字と罫線の文字だけを取り出したものです（SIL Open Font License 1.1、`public/fonts/OFL.txt`）
