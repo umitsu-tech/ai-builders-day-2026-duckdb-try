@@ -5,6 +5,7 @@
  * ブラウザから Harness を直接呼ばず、ここで問いだけを受け取る。モデルや道具の上書き（InvokeHarness で
  * できる）を、ページの側から渡せないようにするため。
  *
+ * 問いは POST の本文（{"q": "..."}）で受け取る。同じページからの POST かどうかは、CloudFront Functions が見る。
  * Harness のイベントを、1 行に 1 つの JSON（NDJSON）にして、出たそばから流す（Lambda の応答のストリーミング）。
  *   {"type":"tool","sql":"..."}                       エージェントが query_logs を呼んだ
  *   {"type":"result","rows":3,"ms":123}               その結果（error のときは "error"）
@@ -28,8 +29,11 @@ declare const awslambda: {
 };
 
 interface FunctionUrlEvent {
-  queryStringParameters?: Record<string, string | undefined>;
+  requestContext?: { http?: { method?: string } };
+  body?: string;
+  isBase64Encoded?: boolean;
 }
+
 
 const MAX_QUESTION = 500;
 const PING_MS = 10_000; // CloudFront は 60 秒なにも届かないと切るので、モデルが考えているあいだも空の行を流す
@@ -46,6 +50,18 @@ async function getHarnessArn(): Promise<string> {
     if (!harnessArn) throw new Error('Harness の ARN がありません');
   }
   return harnessArn;
+}
+
+/** POST の本文（{"q": "..."}）から問いを取り出す */
+function readQuestion(event: FunctionUrlEvent): string {
+  if (event.requestContext?.http?.method !== 'POST') return '';
+  const raw = event.isBase64Encoded ? Buffer.from(event.body ?? '', 'base64').toString('utf8') : (event.body ?? '');
+  try {
+    const q = (JSON.parse(raw) as { q?: unknown }).q;
+    return typeof q === 'string' ? q.trim() : '';
+  } catch {
+    return '';
+  }
 }
 
 /** query_logs の結果（Lambda が返した JSON）から、行数と時間かエラーを取り出す */
@@ -68,7 +84,7 @@ export const handler = awslambda.streamifyResponse(async (event, responseStream)
   const send = (message: Record<string, unknown>) => out.write(`${JSON.stringify(message)}\n`);
   const ping = setInterval(() => send({ type: 'ping' }), PING_MS);
   try {
-    const question = (event.queryStringParameters?.q ?? '').trim();
+    const question = readQuestion(event);
     if (!question || question.length > MAX_QUESTION) {
       send({ type: 'error', message: `問いを 1〜${MAX_QUESTION} 文字で入れてください` });
       return;

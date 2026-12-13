@@ -22,6 +22,8 @@ const DIST_BR = join(ROOT, 'dist-br');
  * /agent/ のページと API の前で動く CloudFront Functions（閲覧者のリクエストのとき）。
  * Basic 認証の正しい値（「Basic <user:password の base64>」）は KeyValueStore に、deploy のあとで手で入れる。
  * 値が入っていないあいだは、誰も入れない。
+ * API（/agent/api/*）は、同じページからの POST だけを通す。ログイン済みのブラウザで別のサイトを開いたとき、
+ * そのサイトから問い合わせ（モデルの課金）を起こされないようにするため。
  */
 function agentGuardCode(keyValueStoreId: string): string {
   return `import cf from 'cloudfront';
@@ -45,6 +47,16 @@ async function handler(event) {
         'cache-control': { value: 'no-store' },
       },
     };
+  }
+  if (request.uri.startsWith('/agent/api/')) {
+    const header = (name) => (request.headers[name] ? request.headers[name].value : '');
+    // Sec-Fetch-Site が無い古いブラウザでも、POST には Origin が付く
+    const site = header('sec-fetch-site') || 'same-origin';
+    if (request.method !== 'POST') return { statusCode: 405, statusDescription: 'Method Not Allowed' };
+    if (header('origin') !== 'https://' + header('host') || site !== 'same-origin') {
+      return { statusCode: 403, statusDescription: 'Forbidden' };
+    }
+    return request;
   }
   if (request.uri === '/agent') {
     return { statusCode: 301, statusDescription: 'Moved Permanently', headers: { location: { value: '/agent/' } } };
@@ -231,12 +243,6 @@ export class SiteStack extends cdk.Stack {
       authType: lambda.FunctionUrlAuthType.AWS_IAM,
       invokeMode: lambda.InvokeMode.RESPONSE_STREAM,
     });
-    const agentApiRequest = new cloudfront.OriginRequestPolicy(this, 'AgentApiRequest', {
-      comment: 'DuckDB log agent API: forward only the question',
-      queryStringBehavior: cloudfront.OriginRequestQueryStringBehavior.allowList('q'),
-      headerBehavior: cloudfront.OriginRequestHeaderBehavior.none(),
-      cookieBehavior: cloudfront.OriginRequestCookieBehavior.none(),
-    });
     const guard = [{ function: agentGuard, eventType: cloudfront.FunctionEventType.VIEWER_REQUEST }];
     const siteOrigin = origins.S3BucketOrigin.withOriginAccessControl(bucket);
 
@@ -270,9 +276,12 @@ export class SiteStack extends cdk.Stack {
             readTimeout: cdk.Duration.seconds(60), // 届く間隔の上限。Lambda は 10 秒ごとに空の行を流す
           }),
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
-          allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
+          // 問いは POST の本文で送る（POST だけを通すのは CloudFront Functions で見る）
+          allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
           cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
-          originRequestPolicy: agentApiRequest,
+          // OAC で関数 URL に POST するには、ブラウザが付けた本文の SHA-256（x-amz-content-sha256）を届ける必要がある。
+          // AWS の管理ポリシーのうち、関数 URL 向けのもの（Host 以外の閲覧者のヘッダーを転送する）を使う
+          originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
           functionAssociations: guard,
         },
         '/agent*': {

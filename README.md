@@ -221,6 +221,7 @@ AWS 版は、AgentCore Gateway（受け口は IAM 認証）の Lambda ターゲ�
 | `infra/lib/site-stack.ts` | 中継の Lambda、Basic 認証（KeyValueStore と CloudFront Functions）、`/agent/` のビヘイビア |
 
 - ブラウザから Harness を直接は呼びません。呼び出しの中身（モデルや道具の上書き）を、ページの側から渡せないようにするためです
+- 問いは POST で送り、CloudFront Functions が同じページからのものだけを通します。ログイン済みのブラウザで別のサイトを開いたとき、そのサイトから問い合わせ（モデルの課金）を起こされないようにするためです
 - Harness の道具は Gateway の `query_logs` だけです（`allowedTools`）。組み込みの道具（shell など）は使わせません。Memory も使いません
 - サイトとログ調査のスタックは、値を直接参照しません。中継の Lambda は Harness の ARN を、動くときに SSM から読みます。そのため、どちらかだけを作り直したり消したりできます
 

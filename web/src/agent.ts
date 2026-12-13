@@ -1,5 +1,5 @@
 // ログ調査のエージェントのページ（/agent/）。Issue #6。
-// 問いを中継の Lambda（/agent/api/ask）に送り、1 行に 1 つの JSON（NDJSON）で届く途中経過を、届いたそばから画面に足す。
+// 問いを中継の Lambda（/agent/api/ask）に POST で送り、1 行に 1 つの JSON（NDJSON）で届く途中経過を、届いたそばから画面に足す。
 // ページと API は CloudFront の Basic 認証の内側にあるので、同じオリジンへの fetch にはブラウザが資格情報を付けて送る。
 import './style.css';
 import './agent.css';
@@ -55,6 +55,22 @@ function showError(message: string): void {
   answer.append(p);
 }
 
+/**
+ * 問いを POST する。CloudFront が関数 URL に署名して渡すとき、POST は本文の SHA-256 が要る（Lambda は署名のない本文を受けない）
+ * ので、ブラウザで計算して x-amz-content-sha256 に入れる
+ */
+async function post(q: string): Promise<Response> {
+  const body = JSON.stringify({ q });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
+  const hash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  return fetch('/agent/api/ask', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-amz-content-sha256': hash },
+    body,
+    cache: 'no-store',
+  });
+}
+
 /** 届いた順に、1 行ずつ JSON を取り出す（途中で切れた行は次のかたまりとつなぐ） */
 async function* readLines(body: ReadableStream<Uint8Array>): AsyncGenerator<AgentEvent> {
   const reader = body.getReader();
@@ -86,7 +102,7 @@ async function ask(q: string): Promise<void> {
   let pending: HTMLElement | undefined; // 結果を待っている SQL の行
   let failed = false;
   try {
-    const res = await fetch(`/agent/api/ask?q=${encodeURIComponent(q)}`, { cache: 'no-store' });
+    const res = await post(q);
     if (res.status === 401) throw new Error('ログインが切れました。ページを読み込み直してください');
     if (!res.ok || !res.body) throw new Error(`API が ${res.status} を返しました`);
     for await (const ev of readLines(res.body)) {
