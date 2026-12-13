@@ -19,6 +19,9 @@ AI Builders Day 2026（2026-12-19）の LT「まだ間に合う！AI Builders Da
 | `shared/log_views.sql`・`shared/log_tool.json` | ログ調査のビュー（ALB・CloudTrail・担当チームの CSV）と、ツール `query_logs` の説明。Issue #3 |
 | `log-mcp/` | ログ調査の Lambda（AgentCore Gateway のターゲット）。`log_query.py` は手元の例と共通 |
 | `examples/log-agent/` | ログ調査のエージェント（Strands Agents）。手元版と AWS 版（`--gateway`） |
+| `shared/log_agent.json` | ログ調査のエージェントの問い・システムプロンプト・モデル。Harness と手元の例が読む。Issue #6 |
+| `log-agent-api/` | エージェントのページの中継の Lambda（Node.js、応答をストリーミング）。Harness を呼ぶ |
+| `web/agent/` | エージェントのページ（`/agent/`、Basic 認証の内側） |
 | `sample-logs/` | ログ調査のサンプル（`scripts/make_sample_logs.py` の出力。リポジトリに入れている） |
 | `lambda/handler.py` | 軽量モードの Lambda。クエリの ID と数字だけを受け取る |
 | `scripts/` | データを作るスクリプト、エンジンの準備（`engine.mjs`）、手元の配信（`serve.mjs`） |
@@ -47,6 +50,10 @@ uv run examples/log-agent/agent.py --sql "FROM owners"   # ログ調査の手元
 - duckdb 2.0 の Python では relation に `fetchmany()` が無い。先頭だけ取るときは `rel.limit(n).fetchall()`
 - ログ調査の Lambda は httpfs の拡張（linux_arm64、約 26MB）をパッケージに入れて読む（`.cache/duckdb-extensions/` に取っておく）。Lambda の中ではネットから拡張を入れない
 - AgentCore Gateway の L2 は、認証を指定しないと Cognito を作り、プロトコルを指定しないとツールの検索（semantic search）を付ける。どちらも明示している
+- AgentCore Harness（`CfnHarness`、L2 は無い）は、`memory` を省くと Memory を作り、`allowedTools` を省くと組み込みの道具（shell など）も使わせる。どちらも明示している（`memory: { disabled: {} }`、`allowedTools: ['@logs']`）
+- InvokeHarness には `bedrock-agentcore:InvokeHarness` と `InvokeAgentRuntime` の両方が要る。セッション ID は 33〜100 文字（UUID でよい）
+- サイトとログ調査のスタックは値を直接参照しない。Harness の ARN は SSM（`/duckdb-try/log-agent/harness-arn`）を通す（`infra/lib/names.ts`）
+- `/agent/` の Basic 認証の値は CloudFront の KeyValueStore（キー `authorization`）に deploy のあとで手で入れる。リポジトリに書かない
 - このアカウントの Bedrock では `jp.anthropic.claude-sonnet-5-5` は使えなかった（AccessDenied）。手元の例の既定は `jp.anthropic.claude-sonnet-4-6`
 - `vite preview` は Range のリクエストにも gzip で丸ごと返すことがあるので、手元の確認は `npm run preview`（`scripts/serve.mjs`）を使う
 
@@ -69,4 +76,6 @@ uv run examples/log-agent/agent.py --sql "FROM owners"   # ログ調査の手元
 - 2026-12-13: ログ調査の MCP を作った（PR #4）。決めたこと: Lambda は S3 のログを httpfs で直接読む、サンプル（半分に減らして 3.2MB・3.7 万行）はリポジトリに入れる。構成図 `docs/log-mcp-architecture.drawio`・`.png` を描いた。手元の例（`examples/log-agent/agent.py`）を Bedrock（`jp.anthropic.claude-sonnet-4-6`）で 1 回流し、21 秒で筋書きどおりの答え（14:10 の checkout のデプロイ → 決済チーム）が出た。`cdk synth`・`cdk diff DuckdbTryLogMcp -c only=log-mcp` まで（deploy はまだ）
   - 次: diff を人が確かめてから deploy → 実機で Gateway の返り値（Lambda の dict が MCP の結果にどう出るか）、mcp-proxy-for-aws での接続、コールドスタートの秒数（httpfs の読み込みと S3 の 325 ファイル）を確かめる → デモの問いを何度か流して、ツールの説明とシステムプロンプトを詰める → 画面を録る
 - 2026-12-13: PR #4 のレビュー（Codex、P2 が 2 件・P3 が 1 件）を直した。query_logs の応答に上限（リストなどの要素は 50 個、値は 2 万個、JSON は 100,000 バイト、Python への変換も時間の上限に入れる）を付けた。ログ調査のスタックは `-c only=log-mcp` のときだけ作る（サイトの diff・destroy で httpfs を取りに行かない）。サンプルの gzip の mtime を 0 に固定し、作り直しても同じバイト列になるようにした
-- 残り: スマホの実機での確認、ログ調査の MCP の deploy と実機での確認
+- 2026-12-13: ログ調査のエージェントを AgentCore Harness に置き、サイトに `/agent/` のページを足した（Issue #6）。中継の Lambda は Node.js で応答をストリーミングし、守りは CloudFront Functions の Basic 認証（値は KeyValueStore）。PR #5 の Codex の P3（値の数の上限を行を足す前に見る）も直した。`cdk diff` は、サイト（本番のドメイン。本番の Parquet を公開の URL から取ってビルド）とログ調査のスタックの両方で流した（deploy はまだ）
+  - 次: diff を人が確かめてから deploy（ログ調査 → サイト → KeyValueStore に値）→ 実機で確かめる: `jp.` の推論プロファイルが Harness で使えるか、CloudFront 経由のストリーミング、Basic 認証と OAC の署名の両立、Gateway の結果が Harness のストリームにどう出るか
+- 残り: スマホの実機での確認、ログ調査の MCP とエージェントの deploy と実機での確認
