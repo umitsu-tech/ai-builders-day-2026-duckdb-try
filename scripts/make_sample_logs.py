@@ -69,9 +69,9 @@ ROUTES = [
     ("GET", "/api/cart", "api", 6),
     ("POST", "/api/cart/items", "api", 4),
     ("POST", "/api/login", "api", 2),
-    ("GET", "/api/checkout", "checkout", 3),
-    ("POST", "/api/checkout", "checkout", 3),
-    ("POST", "/api/checkout/confirm", "checkout", 2),
+    ("GET", "/api/checkout", "checkout", 4),
+    ("POST", "/api/checkout", "checkout", 4),
+    ("POST", "/api/checkout/confirm", "checkout", 3),
     ("GET", "/wp-login.php", "web", 0.4),
     ("GET", "/.env", "web", 0.3),
 ]
@@ -121,7 +121,7 @@ def alb_lines(rng: random.Random) -> list[tuple[datetime, str, str]]:
     t = START
     while t < END:
         hours = (t - START).total_seconds() / 3600
-        rate = 1.6 + 0.9 * math.sin(math.pi * hours / 9) + (0.8 if 2.8 < hours < 4.2 else 0)  # 昼に増える（毎秒の件数）
+        rate = 0.8 + 0.45 * math.sin(math.pi * hours / 9) + (0.4 if 2.8 < hours < 4.2 else 0)  # 昼に増える（毎秒の件数）
         t += timedelta(seconds=rng.expovariate(rate))
         if t >= END:
             break
@@ -132,7 +132,7 @@ def alb_lines(rng: random.Random) -> list[tuple[datetime, str, str]]:
             ua = BOT_UA
         out.append(alb_entry(rng, t, method, path, group, client_ip, ua, conn))
     # http で来たものは https へ転送する（リスナーのルールで 301）
-    for _ in range(120):
+    for _ in range(60):
         t = START + timedelta(seconds=rng.uniform(0, (END - START).total_seconds()))
         out.append(redirect_entry(rng, t, rng.choice(clients)))
     return out

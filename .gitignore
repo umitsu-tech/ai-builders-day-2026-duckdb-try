@@ -11,8 +11,6 @@ public/duckdb/
 # 大きいほうのデータはスクリプトで作る（リポジトリには入れない）
 public/data/*.parquet
 
-# ログ調査のサンプル（scripts/make_sample_logs.py で作る。リポジトリに入れるかは Issue #3 で決める）
-sample-logs/
 
 __pycache__/
 .venv/

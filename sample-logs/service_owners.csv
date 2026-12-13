@@ -1,0 +1,4 @@
+path_prefix,target_group,ecs_service,team,contact
+/api/checkout,shop-checkout,checkout,決済チーム,#team-payment
+/api/,shop-api,api,EC バックエンドチーム,#team-backend
+/,shop-web,web,フロントエンドチーム,#team-frontend
