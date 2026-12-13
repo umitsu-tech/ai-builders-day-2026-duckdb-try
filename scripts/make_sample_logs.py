@@ -245,9 +245,15 @@ def write_alb(root: Path, rng: random.Random) -> int:
         d = root / f"AWSLogs/{ACCOUNT}/elasticloadbalancing/{REGION}/{end:%Y/%m/%d}"
         d.mkdir(parents=True, exist_ok=True)
         name = f"{ACCOUNT}_elasticloadbalancing_{REGION}_app.{LB_NAME}.{LB_ID}_{end:%Y%m%dT%H%MZ}_{node}_{hexstr(rng, 8)}.log.gz"
-        with gzip.open(d / name, "wt", encoding="utf-8") as f:
-            f.write("".join(line + "\n" for _, line in rows))
+        write_gzip(d / name, "".join(line + "\n" for _, line in rows))
     return sum(len(v) for v in files.values())
+
+
+def write_gzip(path: Path, text: str) -> None:
+    """gzip のヘッダーの時刻（mtime）を 0 に固定して書く。
+    gzip.open は書いた時刻をヘッダーに入れるので、同じ --seed でもファイルが変わり、Git の差分と CDK のアセットの上げ直しが起きる。"""
+    with path.open("wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as f:
+        f.write(text.encode("utf-8"))
 
 
 # ---------------------------------------------------------------- CloudTrail
@@ -431,8 +437,7 @@ class Trail:
             d.mkdir(parents=True, exist_ok=True)
             unique = "".join(self.rng.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789") for _ in range(16))
             name = f"{ACCOUNT}_CloudTrail_{region}_{delivered:%Y%m%dT%H%MZ}_{unique}.json.gz"
-            with gzip.open(d / name, "wt", encoding="utf-8") as f:
-                json.dump({"Records": recs}, f, separators=(",", ":"))
+            write_gzip(d / name, json.dumps({"Records": recs}, separators=(",", ":")))
         return len(self.records)
 
 
