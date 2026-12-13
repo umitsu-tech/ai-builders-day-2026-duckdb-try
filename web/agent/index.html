@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>ログ調査のエージェント | AI Builders Day 2026</title>
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#16171d" />
+    <link rel="icon" href="data:," />
+    <script type="module" src="/src/agent.ts"></script>
+  </head>
+  <body>
+    <header class="top">
+      <h1>ログ調査のエージェント</h1>
+      <p id="status" class="engine" role="status" data-state="ready">待っています</p>
+    </header>
+
+    <main class="agent">
+      <!-- 日本語の文の途中で改行すると空白が入るので、1 つの段落は 1 行に書く -->
+      <p class="agent-note">エージェント（AgentCore Harness）が SQL を書き、Lambda の DuckDB が S3 の ALB のアクセスログ・CloudTrail と担当チームの CSV を、取り込まずに 1 本の SQL でつないで読みます。</p>
+
+      <form id="ask" class="agent-ask">
+        <label for="question">問い</label>
+        <textarea id="question" rows="3" maxlength="500" required></textarea>
+        <button id="run" class="run" type="submit">調べる</button>
+      </form>
+
+      <section aria-labelledby="steps-title">
+        <h2 id="steps-title" class="agent-heading">エージェントが流した SQL</h2>
+        <ol id="steps" class="agent-steps" aria-live="polite"></ol>
+      </section>
+
+      <section aria-labelledby="answer-title">
+        <h2 id="answer-title" class="agent-heading">答え</h2>
+        <div id="answer" class="agent-answer" aria-live="polite"></div>
+        <p id="usage" class="agent-usage"></p>
+      </section>
+    </main>
+  </body>
+</html>

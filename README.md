@@ -198,6 +198,54 @@ LT の最後の「自分のエージェントにも DuckDB を組み込む」例
 
 AWS 版は、AgentCore Gateway（受け口は IAM 認証）の Lambda ターゲットに `query_logs` を置きます。Gateway は呼んだ回数だけの課金（1,000 回で $0.005、検索は使わない）で、月の固定費はありません。Lambda と S3（約 3MB）も、デモで使う程度なら 1 円に届きません。費用の大半は、エージェントが使う Bedrock のモデルのトークンです。サイトとは別のスタックなので、作るときも消すときも `-c only=log-mcp` を付けます（`npx cdk destroy DuckdbTryLogMcp -c only=log-mcp`）。サイトだけの `cdk diff` や `cdk destroy` では、ログ調査の Lambda を組み立てません。
 
+### エージェントのページ（/agent/）
+
+同じ道具を使うエージェントを AgentCore Harness に置き、サイトの `/agent/` から使えるようにしています（Issue #6）。問いを入れると、エージェントが流した SQL と答えが、出たそばから表示されます。発表者だけが使えるよう、`/agent/` とその API にだけ Basic 認証を掛けています。お試しのページは、今までどおり誰でも開けます。
+
+![エージェントのページ](docs/img/log-agent-page.png)
+
+（画像は手元で撮ったものです。Harness の応答だけを作り物にし、中継の Lambda とページは本物を動かしました。）
+
+```text
+ブラウザ（/agent/）→ CloudFront（CloudFront Functions の Basic 認証、OAC）
+  → 中継の Lambda（Node.js、応答をストリーミング）→ AgentCore Harness（Claude Sonnet 4.6）
+  → AgentCore Gateway → query_logs の Lambda（DuckDB）→ S3 のログ
+```
+
+| 場所 | 中身 |
+| --- | --- |
+| `shared/log_agent.json` | 問い・システムプロンプト・モデル。Harness と手元の例の両方が使う |
+| `log-agent-api/handler.ts` | 中継の Lambda。問いだけを受け取って Harness を呼び、途中経過を 1 行に 1 つの JSON で流す |
+| `web/agent/`・`web/src/agent.ts` | ページ |
+| `infra/lib/log-mcp-stack.ts` | Harness と実行ロール。Harness の ARN を SSM のパラメーターに書く |
+| `infra/lib/site-stack.ts` | 中継の Lambda、Basic 認証（KeyValueStore と CloudFront Functions）、`/agent/` のビヘイビア |
+
+- ブラウザから Harness を直接は呼びません。呼び出しの中身（モデルや道具の上書き）を、ページの側から渡せないようにするためです
+- 問いは POST で送り、CloudFront Functions が同じページからのものだけを通します。ログイン済みのブラウザで別のサイトを開いたとき、そのサイトから問い合わせ（モデルの課金）を起こされないようにするためです
+- Harness の道具は Gateway の `query_logs` だけです（`allowedTools`）。組み込みの道具（shell など）は使わせません。Memory も使いません
+- サイトとログ調査のスタックは、値を直接参照しません。中継の Lambda は Harness の ARN を、動くときに SSM から読みます。そのため、どちらかだけを作り直したり消したりできます
+
+作る順番は、ログ調査のスタック → サイトです。そのあと、Basic 認証の値を KeyValueStore に入れます。値はリポジトリにも CloudFormation のテンプレートにも入れません。入れるまでは、誰も `/agent/` を開けません。
+
+```sh
+npx cdk deploy DuckdbTryLogMcp -c only=log-mcp
+npm run build && npx cdk deploy --all -c domainName=<サブドメイン>
+
+# Basic 認証の値（ユーザー名とパスワードは自分で決める）
+ARN=$(aws cloudformation describe-stacks --region ap-northeast-1 --stack-name DuckdbTrySite \
+  --query "Stacks[0].Outputs[?OutputKey=='AgentAuthStoreArn'].OutputValue" --output text)
+ETAG=$(aws cloudfront-keyvaluestore describe-key-value-store --kvs-arn "$ARN" --query ETag --output text)
+aws cloudfront-keyvaluestore put-key --kvs-arn "$ARN" --key authorization --if-match "$ETAG" \
+  --value "Basic $(printf '%s' 'presenter:<パスワード>' | base64 | tr -d '\n')"
+```
+
+費用に月の固定費はありません。
+
+- Harness: Harness そのものは無料です。裏の Runtime が、セッションの microVM が動いているあいだ秒単位で課金されます（arm で vCPU 1 時間 $0.1276、メモリ 1GB 1 時間 $0.0169）。待ち（モデルや道具の I/O）のあいだは CPU の分がかからず、メモリの分だけです。アイドルの時間は 1 分にしてあります
+- 中継の Lambda と SSM のパラメーター（標準）: デモで使う程度なら 1 円に届きません
+- CloudFront Functions: 100 万回で $0.10（月 200 万回までは無料）。KeyValueStore は読んだ回数と API の呼び出しの数だけの課金です
+- 費用の大半はモデル（Bedrock）のトークンで、1 問で数円〜十数円です
+
 ## ライセンス
 
 - 表の罫線のフォント `public/fonts/jetbrains-mono-box.woff2` は、[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) から英数字と罫線の文字だけを取り出したものです（SIL Open Font License 1.1、`public/fonts/OFL.txt`）

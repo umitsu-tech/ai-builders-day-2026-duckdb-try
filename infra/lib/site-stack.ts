@@ -5,15 +5,67 @@ import * as cdk from 'aws-cdk-lib';
 import type * as acm from 'aws-cdk-lib/aws-certificatemanager';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as lambdaNodejs from 'aws-cdk-lib/aws-lambda-nodejs';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import type { Construct } from 'constructs';
+import { HARNESS_ARN_PARAMETER, HARNESS_NAME } from './names';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const DIST = join(ROOT, 'dist');
 const DIST_BR = join(ROOT, 'dist-br');
+
+/**
+ * /agent/ のページと API の前で動く CloudFront Functions（閲覧者のリクエストのとき）。
+ * Basic 認証の正しい値（「Basic <user:password の base64>」）は KeyValueStore に、deploy のあとで手で入れる。
+ * 値が入っていないあいだは、誰も入れない。
+ * API（/agent/api/*）は、同じページからの POST だけを通す。ログイン済みのブラウザで別のサイトを開いたとき、
+ * そのサイトから問い合わせ（モデルの課金）を起こされないようにするため。
+ */
+function agentGuardCode(keyValueStoreId: string): string {
+  return `import cf from 'cloudfront';
+const kvs = cf.kvs('${keyValueStoreId}');
+
+async function handler(event) {
+  const request = event.request;
+  let expected = '';
+  try {
+    expected = await kvs.get('authorization');
+  } catch (e) {
+    expected = '';
+  }
+  const given = request.headers.authorization ? request.headers.authorization.value : '';
+  if (!expected || given !== expected) {
+    return {
+      statusCode: 401,
+      statusDescription: 'Unauthorized',
+      headers: {
+        'www-authenticate': { value: 'Basic realm="log-agent", charset="UTF-8"' },
+        'cache-control': { value: 'no-store' },
+      },
+    };
+  }
+  if (request.uri.startsWith('/agent/api/')) {
+    const header = (name) => (request.headers[name] ? request.headers[name].value : '');
+    // Sec-Fetch-Site が無い古いブラウザでも、POST には Origin が付く
+    const site = header('sec-fetch-site') || 'same-origin';
+    if (request.method !== 'POST') return { statusCode: 405, statusDescription: 'Method Not Allowed' };
+    if (header('origin') !== 'https://' + header('host') || site !== 'same-origin') {
+      return { statusCode: 403, statusDescription: 'Forbidden' };
+    }
+    return request;
+  }
+  if (request.uri === '/agent') {
+    return { statusCode: 301, statusDescription: 'Moved Permanently', headers: { location: { value: '/agent/' } } };
+  }
+  if (request.uri.endsWith('/')) request.uri += 'index.html';
+  return request;
+}
+`;
+}
 
 export interface SiteStackProps extends cdk.StackProps {
   domainName?: string;
@@ -136,6 +188,64 @@ export class SiteStack extends cdk.Stack {
       },
     });
 
+    // ---- ログ調査のエージェントのページ（/agent/）。Issue #6 ----
+    // 発表者だけが使う。/agent/ とその API の前で Basic 認証を掛ける（お試しのページは今までどおり誰でも開ける）
+    const agentAuth = new cloudfront.KeyValueStore(this, 'AgentAuth', {
+      comment: 'Basic auth value for the log agent page (set by hand after deploy)',
+    });
+    const agentGuard = new cloudfront.Function(this, 'AgentGuard', {
+      comment: 'Basic auth for the log agent page and its API',
+      runtime: cloudfront.FunctionRuntime.JS_2_0,
+      keyValueStore: agentAuth,
+      code: cloudfront.FunctionCode.fromInline(agentGuardCode(agentAuth.keyValueStoreId)),
+    });
+    // 中継の Lambda（Node.js）。問いを受け取って Harness を呼び、途中経過を出たそばから流す
+    const agentFn = new lambdaNodejs.NodejsFunction(this, 'AgentFunction', {
+      description: 'DuckDB log agent: relays a question to the AgentCore Harness and streams the events',
+      entry: join(ROOT, 'log-agent-api/handler.ts'),
+      runtime: lambda.Runtime.NODEJS_24_X,
+      architecture: lambda.Architecture.ARM_64,
+      memorySize: 256,
+      timeout: cdk.Duration.minutes(3), // Harness の上限（120 秒）より少し長く
+      environment: { HARNESS_ARN_PARAMETER },
+      // InvokeHarness は新しい API なので、SDK もパッケージに入れる。既定では @aws-sdk/* をランタイムの SDK に任せて入れない
+      bundling: { minify: true, externalModules: [] },
+      logGroup: new logs.LogGroup(this, 'AgentFunctionLogs', {
+        retention: logs.RetentionDays.ONE_WEEK,
+        removalPolicy: cdk.RemovalPolicy.DESTROY,
+      }),
+    });
+    // InvokeHarness には InvokeHarness と InvokeAgentRuntime の両方が要り、どちらも Harness の ARN に対して許す
+    // （公式ドキュメント harness-security の「Required IAM permissions for callers」）
+    agentFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['bedrock-agentcore:InvokeHarness', 'bedrock-agentcore:InvokeAgentRuntime'],
+        resources: [this.formatArn({ service: 'bedrock-agentcore', resource: 'harness', resourceName: '*' })],
+      }),
+    );
+    // InvokeAgentRuntime が裏の Runtime の ARN で見られた場合に備えて、その Runtime にも許す。deploy のあとに実機で確かめる
+    agentFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['bedrock-agentcore:InvokeAgentRuntime'],
+        resources: [
+          this.formatArn({ service: 'bedrock-agentcore', resource: 'runtime', resourceName: `harness_${HARNESS_NAME}*` }),
+        ],
+      }),
+    );
+    agentFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['ssm:GetParameter'],
+        resources: [this.formatArn({ service: 'ssm', resource: 'parameter', resourceName: HARNESS_ARN_PARAMETER.slice(1) })],
+      }),
+    );
+    // 関数 URL は IAM 認証（CloudFront の OAC からだけ呼べる）。応答はストリーミングにする
+    const agentUrl = agentFn.addFunctionUrl({
+      authType: lambda.FunctionUrlAuthType.AWS_IAM,
+      invokeMode: lambda.InvokeMode.RESPONSE_STREAM,
+    });
+    const guard = [{ function: agentGuard, eventType: cloudfront.FunctionEventType.VIEWER_REQUEST }];
+    const siteOrigin = origins.S3BucketOrigin.withOriginAccessControl(bucket);
+
     const distribution = new cloudfront.Distribution(this, 'Distribution', {
       comment: 'AI Builders Day 2026 DuckDB try page',
       defaultRootObject: 'index.html',
@@ -146,7 +256,7 @@ export class SiteStack extends cdk.Stack {
       domainNames: props.domainName ? [props.domainName] : undefined,
       certificate: props.certificate,
       defaultBehavior: {
-        origin: origins.S3BucketOrigin.withOriginAccessControl(bucket),
+        origin: siteOrigin,
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
         cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
         responseHeadersPolicy: pageHeaders,
@@ -159,6 +269,28 @@ export class SiteStack extends cdk.Stack {
           allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
           cachePolicy: apiCachePolicy,
           compress: true,
+        },
+        // 上から順に当てはめるので、API を先に書く
+        '/agent/api/*': {
+          origin: origins.FunctionUrlOrigin.withOriginAccessControl(agentUrl, {
+            readTimeout: cdk.Duration.seconds(60), // 届く間隔の上限。Lambda は 10 秒ごとに空の行を流す
+          }),
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
+          // 問いは POST の本文で送る（POST だけを通すのは CloudFront Functions で見る）
+          allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+          cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+          // OAC で関数 URL に POST するには、ブラウザが付けた本文の SHA-256（x-amz-content-sha256）を届ける必要がある。
+          // AWS の管理ポリシーのうち、関数 URL 向けのもの（Host 以外の閲覧者のヘッダーを転送する）を使う
+          originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          functionAssociations: guard,
+        },
+        '/agent*': {
+          origin: siteOrigin,
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+          responseHeadersPolicy: pageHeaders,
+          compress: true,
+          functionAssociations: guard,
         },
       },
     });
@@ -212,10 +344,11 @@ export class SiteStack extends cdk.Stack {
     // index.html は最後に置き、CloudFront のキャッシュを消す
     const html = new s3deploy.BucketDeployment(this, 'DeployHtml', {
       ...common,
-      sources: [s3deploy.Source.asset(DIST, { exclude: ['*', '!index.html'] })],
+      // ページの HTML（index.html と agent/index.html）
+      sources: [s3deploy.Source.asset(DIST, { exclude: ['*', '!index.html', '!agent'] })],
       cacheControl: [s3deploy.CacheControl.fromString('no-cache')],
       distribution,
-      distributionPaths: ['/', '/index.html', '/data/*'],
+      distributionPaths: ['/', '/index.html', '/data/*', '/agent/*'],
     });
     for (const child of this.node.children) {
       if (child instanceof s3deploy.BucketDeployment && child !== html) html.node.addDependency(child);
@@ -227,6 +360,13 @@ export class SiteStack extends cdk.Stack {
     });
     new cdk.CfnOutput(this, 'SiteUrl', {
       value: `https://${props.domainName ?? distribution.distributionDomainName}/`,
+    });
+    new cdk.CfnOutput(this, 'AgentPageUrl', {
+      value: `https://${props.domainName ?? distribution.distributionDomainName}/agent/`,
+    });
+    new cdk.CfnOutput(this, 'AgentAuthStoreArn', {
+      value: agentAuth.keyValueStoreArn,
+      description: 'Basic 認証の値を入れる KeyValueStore（README の「ログ調査のエージェントのページ」）',
     });
   }
 }

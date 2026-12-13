@@ -13,5 +13,5 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["web/src", "infra", "vite.config.ts"]
+  "include": ["web/src", "infra", "log-agent-api", "vite.config.ts"]
 }

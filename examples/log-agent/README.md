@@ -29,6 +29,7 @@ uv run examples/log-agent/agent.py --sql "SELECT path, count(*) AS n FROM alb WH
 
 - モデルは既定で `jp.anthropic.claude-sonnet-4-6`（東京）です。`--model` と `--region`、または環境変数 `BEDROCK_MODEL_ID` と `BEDROCK_REGION` で変えられます
 - エージェントが書いた SQL は、画面に `─── query_logs ───` として出ます
+- 問い・システムプロンプト・モデルの既定は `shared/log_agent.json` にあります。AWS の上のエージェント（AgentCore Harness）も同じものを使います（リポジトリの README の「エージェントのページ」）
 
 DuckDB の CLI だけでも試せます。
 

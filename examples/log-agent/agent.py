@@ -33,13 +33,11 @@ sys.path.insert(0, str(ROOT / "log-mcp"))  # Lambda と同じ log_query.py を�
 from log_query import LogQuery  # noqa: E402
 
 TOOL = json.loads((ROOT / "shared" / "log_tool.json").read_text(encoding="utf-8"))
-QUESTION = "12/18 の午後に 5xx が増えたらしい。いつから、どのパスで、その直前に誰が何を変えた？ 担当チームと連絡先も教えて"
-SYSTEM_PROMPT = """あなたは Web サイトの障害を調べる担当です。query_logs で SQL を書いてログを調べ、日本語で短く答えてください。
-- できるだけ少ない回数で調べる。ALB のアクセスログ・CloudTrail・担当チームの表は、1 本の SQL で JOIN できる
-- 時刻は日本時間で答える
-- 根拠になった数字（件数・時刻）と、変更した人やロール、変更の中身を添える
-- 答えは箇条書きで 6 行くらいまでにする（表や絵文字は使わない。会場の画面で読めるように）"""
-DEFAULT_MODEL = "jp.anthropic.claude-sonnet-4-6"  # 東京（ap-northeast-1）の推論プロファイル
+# 問い・システムプロンプト・モデルは、AWS の Harness（infra/lib/log-mcp-stack.ts）と共通
+AGENT = json.loads((ROOT / "shared" / "log_agent.json").read_text(encoding="utf-8"))
+QUESTION = AGENT["question"]
+SYSTEM_PROMPT = AGENT["systemPrompt"]
+DEFAULT_MODEL = AGENT["model"]  # 東京（ap-northeast-1）の推論プロファイル
 DEFAULT_REGION = "ap-northeast-1"
 
 
