@@ -7,8 +7,8 @@
  *
  * 問いは POST の本文（{"q": "..."}）で受け取る。同じページからの POST かどうかは、CloudFront Functions が見る。
  * Harness のイベントを、1 行に 1 つの JSON（NDJSON）にして、出たそばから流す（Lambda の応答のストリーミング）。
- *   {"type":"tool","sql":"..."}                       エージェントが query_logs を呼んだ
- *   {"type":"result","rows":3,"ms":123}               その結果（error のときは "error"）
+ *   {"type":"tool","id":"...","sql":"..."}            エージェントが query_logs を呼んだ（id は呼び出しごとの ID）
+ *   {"type":"result","id":"...","rows":3,"ms":123}    その結果（error のときは "error"）
  *   {"type":"text","text":"..."}                      答えの文字（少しずつ届く）
  *   {"type":"usage","input":1234,"output":567}        トークンの数
  *   {"type":"done","reason":"end_turn"} / {"type":"error","message":"..."}
@@ -33,7 +33,6 @@ interface FunctionUrlEvent {
   body?: string;
   isBase64Encoded?: boolean;
 }
-
 
 const MAX_QUESTION = 500;
 const PING_MS = 10_000; // CloudFront は 60 秒なにも届かないと切るので、モデルが考えているあいだも空の行を流す
@@ -112,40 +111,44 @@ export const handler = awslambda.streamifyResponse(async (event, responseStream)
     }
     const res = await invokeHarness(question);
 
-    // 道具の呼び出しと結果は、いくつかのイベントに分かれて届く。ブロックの番号ごとに集めて、終わったら 1 つにして流す
-    const toolInputs = new Map<number, string>();
-    const toolResults = new Map<number, string>();
+    // 道具の呼び出しと結果は、いくつかのイベントに分かれて届く。ブロックの番号ごとに集めて、終わったら 1 つにして流す。
+    // 呼び出しと結果は、呼び出しの ID（toolUseId）でページが対応させる（同じターンで何本も呼ぶことがあるため）
+    const toolInputs = new Map<number, { id?: string; input: string }>();
+    const toolResults = new Map<number, { id?: string; text: string }>();
     const usage = { input: 0, output: 0 };
     let reason = '';
     for await (const ev of res.stream ?? []) {
       if (ev.contentBlockStart) {
         const { contentBlockIndex: i = -1, start } = ev.contentBlockStart;
-        if (start?.toolUse) toolInputs.set(i, '');
-        if (start?.toolResult) toolResults.set(i, '');
+        if (start?.toolUse) toolInputs.set(i, { id: start.toolUse.toolUseId, input: '' });
+        if (start?.toolResult) toolResults.set(i, { id: start.toolResult.toolUseId, text: '' });
       } else if (ev.contentBlockDelta) {
         const { contentBlockIndex: i = -1, delta } = ev.contentBlockDelta;
         if (delta?.text) send({ type: 'text', text: delta.text });
-        if (delta?.toolUse && toolInputs.has(i)) toolInputs.set(i, toolInputs.get(i) + (delta.toolUse.input ?? ''));
-        if (delta?.toolResult && toolResults.has(i)) {
+        const use = toolInputs.get(i);
+        if (delta?.toolUse && use) use.input += delta.toolUse.input ?? '';
+        const result = toolResults.get(i);
+        if (delta?.toolResult && result) {
           for (const part of delta.toolResult) {
-            const piece = part.text ?? (part.json !== undefined ? JSON.stringify(part.json) : '');
-            toolResults.set(i, toolResults.get(i) + piece);
+            result.text += part.text ?? (part.json !== undefined ? JSON.stringify(part.json) : '');
           }
         }
       } else if (ev.contentBlockStop) {
         const i = ev.contentBlockStop.contentBlockIndex ?? -1;
-        if (toolInputs.has(i)) {
-          let sql = toolInputs.get(i) ?? '';
+        const use = toolInputs.get(i);
+        if (use) {
+          let sql = use.input;
           try {
             sql = (JSON.parse(sql) as { sql?: string }).sql ?? sql;
           } catch {
             // 入力が JSON でないときは、そのまま出す
           }
-          send({ type: 'tool', sql });
+          send({ type: 'tool', id: use.id, sql });
           toolInputs.delete(i);
         }
-        if (toolResults.has(i)) {
-          send({ type: 'result', ...summarizeResult(toolResults.get(i) ?? '') });
+        const result = toolResults.get(i);
+        if (result) {
+          send({ type: 'result', id: result.id, ...summarizeResult(result.text) });
           toolResults.delete(i);
         }
       } else if (ev.messageStop) {

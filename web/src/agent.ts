@@ -6,8 +6,8 @@ import './agent.css';
 import agent from '../../shared/log_agent.json';
 
 type AgentEvent =
-  | { type: 'tool'; sql: string }
-  | { type: 'result'; rows?: number; ms?: number; error?: string }
+  | { type: 'tool'; id?: string; sql: string }
+  | { type: 'result'; id?: string; rows?: number; ms?: number; error?: string }
   | { type: 'text'; text: string }
   | { type: 'usage'; input: number; output: number }
   | { type: 'done'; reason: string }
@@ -99,7 +99,8 @@ async function ask(q: string): Promise<void> {
   const seconds = () => Math.round((performance.now() - started) / 1000);
   const timer = setInterval(() => setStatus(`調べています（${seconds()} 秒）`, 'loading'), 1000);
   setStatus('調べています（0 秒）', 'loading');
-  let pending: HTMLElement | undefined; // 結果を待っている SQL の行
+  // 結果を待っている SQL の行。同じターンで何本も呼ぶことがあるので、呼び出しの ID で対応させる
+  const pending = new Map<string, HTMLElement>();
   let failed = false;
   try {
     const res = await post(q);
@@ -108,15 +109,17 @@ async function ask(q: string): Promise<void> {
     for await (const ev of readLines(res.body)) {
       switch (ev.type) {
         case 'tool':
-          pending = addStep(ev.sql);
+          pending.set(ev.id ?? '', addStep(ev.sql));
           break;
-        case 'result':
-          if (pending) {
-            pending.textContent = ev.error ? `→ エラー: ${ev.error}` : `→ ${ev.rows} 行（${ev.ms} ms）`;
-            pending.classList.toggle('agent-error', Boolean(ev.error));
-            pending = undefined;
+        case 'result': {
+          const line = pending.get(ev.id ?? '');
+          if (line) {
+            line.textContent = ev.error ? `→ エラー: ${ev.error}` : `→ ${ev.rows} 行（${ev.ms} ms）`;
+            line.classList.toggle('agent-error', Boolean(ev.error));
+            pending.delete(ev.id ?? '');
           }
           break;
+        }
         case 'text':
           answerText.textContent += ev.text;
           break;
@@ -136,6 +139,7 @@ async function ask(q: string): Promise<void> {
     failed = true;
     showError((e as Error).message);
   } finally {
+    for (const line of pending.values()) line.textContent = '→ 結果は届きませんでした';
     clearInterval(timer);
     setStatus(failed ? `止まりました（${seconds()} 秒）` : `答えました（${seconds()} 秒）`, failed ? 'failed' : 'ready');
   }
