@@ -24,7 +24,7 @@ const usage = document.querySelector<HTMLParagraphElement>('#usage')!;
 
 question.value = agent.question;
 
-// 止まった理由のうち、説明が要るもの
+// 答えきれずに止まった理由
 const STOP_REASONS: Record<string, string> = {
   max_iterations_exceeded: 'モデルを呼ぶ回数の上限で止まりました',
   timeout_exceeded: '時間の上限で止まりました',
@@ -127,7 +127,10 @@ async function ask(q: string): Promise<void> {
           usage.textContent = `トークン: 入力 ${ev.input.toLocaleString()}・出力 ${ev.output.toLocaleString()}`;
           break;
         case 'done':
-          if (STOP_REASONS[ev.reason]) showError(STOP_REASONS[ev.reason]);
+          if (STOP_REASONS[ev.reason]) {
+            failed = true; // 答えが途中かもしれないので、「答えました」にしない
+            showError(STOP_REASONS[ev.reason]);
+          }
           break;
         case 'error':
           failed = true;
