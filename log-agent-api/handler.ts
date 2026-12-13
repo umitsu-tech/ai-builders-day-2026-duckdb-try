@@ -37,19 +37,40 @@ interface FunctionUrlEvent {
 
 const MAX_QUESTION = 500;
 const PING_MS = 10_000; // CloudFront は 60 秒なにも届かないと切るので、モデルが考えているあいだも空の行を流す
+const ARN_TTL_MS = 60_000;
 
 const agentcore = new BedrockAgentCoreClient({});
 const ssm = new SSMClient({});
-let harnessArn: string | undefined;
+let cachedArn: { value: string; at: number } | undefined;
 
-/** Harness の ARN は、ログ調査のスタックが SSM に書く。温かいあいだは使い回す */
-async function getHarnessArn(): Promise<string> {
-  if (!harnessArn) {
+/**
+ * Harness の ARN は、ログ調査のスタックが SSM に書く。温かいあいだは 1 分だけ使い回す。
+ * ログ調査のスタックだけを作り直すと ARN が変わるので、古い値を持ち続けないようにする
+ */
+async function getHarnessArn(fresh = false): Promise<string> {
+  if (fresh || !cachedArn || Date.now() - cachedArn.at > ARN_TTL_MS) {
     const res = await ssm.send(new GetParameterCommand({ Name: process.env.HARNESS_ARN_PARAMETER }));
-    harnessArn = res.Parameter?.Value;
-    if (!harnessArn) throw new Error('Harness の ARN がありません');
+    const value = res.Parameter?.Value;
+    if (!value) throw new Error('Harness の ARN がありません');
+    cachedArn = { value, at: Date.now() };
   }
-  return harnessArn;
+  return cachedArn.value;
+}
+
+/** Harness を呼ぶ。見つからないと言われたら、SSM を読み直して 1 回だけやり直す */
+async function invokeHarness(question: string) {
+  const command = (harnessArn: string) =>
+    new InvokeHarnessCommand({
+      harnessArn,
+      runtimeSessionId: randomUUID(), // 1 問ごとに新しいセッション（前の問いは覚えない）
+      messages: [{ role: 'user', content: [{ text: question }] }],
+    });
+  try {
+    return await agentcore.send(command(await getHarnessArn()));
+  } catch (e) {
+    if ((e as Error).name !== 'ResourceNotFoundException') throw e;
+    return await agentcore.send(command(await getHarnessArn(true)));
+  }
 }
 
 /** POST の本文（{"q": "..."}）から問いを取り出す */
@@ -89,13 +110,7 @@ export const handler = awslambda.streamifyResponse(async (event, responseStream)
       send({ type: 'error', message: `問いを 1〜${MAX_QUESTION} 文字で入れてください` });
       return;
     }
-    const res = await agentcore.send(
-      new InvokeHarnessCommand({
-        harnessArn: await getHarnessArn(),
-        runtimeSessionId: randomUUID(), // 1 問ごとに新しいセッション（前の問いは覚えない）
-        messages: [{ role: 'user', content: [{ text: question }] }],
-      }),
-    );
+    const res = await invokeHarness(question);
 
     // 道具の呼び出しと結果は、いくつかのイベントに分かれて届く。ブロックの番号ごとに集めて、終わったら 1 つにして流す
     const toolInputs = new Map<number, string>();
