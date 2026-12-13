@@ -11,6 +11,7 @@ public/duckdb/
 # 大きいほうのデータはスクリプトで作る（リポジトリには入れない）
 public/data/*.parquet
 
+
 __pycache__/
 .venv/
 .DS_Store
