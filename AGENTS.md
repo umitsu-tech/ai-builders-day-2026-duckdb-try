@@ -57,6 +57,8 @@ uv run examples/log-agent/agent.py --sql "FROM owners"   # ログ調査の手元
 - `/agent/` の Basic 認証の値は CloudFront の KeyValueStore（キー `authorization`）に deploy のあとで手で入れる。リポジトリに書かない
 - このアカウントの Bedrock では `jp.anthropic.claude-sonnet-5-5` は使えなかった（AccessDenied）。手元の例の既定は `jp.anthropic.claude-sonnet-4-6`
 - `vite preview` は Range のリクエストにも gzip で丸ごと返すことがあるので、手元の確認は `npm run preview`（`scripts/serve.mjs`）を使う
+- 手元の AWS CLI（2.32）には `bedrock-agentcore-control get-harness` が無い。Harness の属性（裏の Runtime の ARN など）は `aws cloudcontrol get-resource --type-name AWS::BedrockAgentCore::Harness --identifier <Harness の ARN>` で読める
+- Harness はプロンプトのキャッシュを使う。usage の `inputTokens` にはキャッシュの分（`cacheReadInputTokens`・`cacheWriteInputTokens`）が入らない
 
 ## 現在の状況
 
@@ -80,4 +82,10 @@ uv run examples/log-agent/agent.py --sql "FROM owners"   # ログ調査の手元
 - 2026-12-13: ログ調査のエージェントを AgentCore Harness に置き、サイトに `/agent/` のページを足した（Issue #6）。中継の Lambda は Node.js で応答をストリーミングし、守りは CloudFront Functions の Basic 認証（値は KeyValueStore）。PR #5 の Codex の P3（値の数の上限を行を足す前に見る）も直した。`cdk diff` は、サイト（本番のドメイン。本番の Parquet を公開の URL から取ってビルド）とログ調査のスタックの両方で流した（deploy はまだ）
   - 次: diff を人が確かめてから deploy（ログ調査 → サイト → KeyValueStore に値）→ 実機で確かめる: `jp.` の推論プロファイルが Harness で使えるか、CloudFront 経由のストリーミング、Basic 認証と OAC の署名の両立、Gateway の結果が Harness のストリームにどう出るか
 - 2026-12-13: PR #7 の Codex のレビュー（P1 が 1 件・P2 が 3 件・P3 が 1 件）を直した。問い合わせを POST にして同じページからのものだけを通す、`InvokeAgentRuntime` を裏の Runtime にも許す、Harness の ARN のキャッシュを 1 分にする（見つからないときは読み直す）、SQL と結果を呼び出しの ID で対応させる、上限で止まったら「止まりました」にする。構成図 `docs/architecture-agent.drawio`・`.png` を描いた（PR #8）
-- 残り: スマホの実機での確認、ログ調査の MCP とエージェントの deploy と実機での確認
+- 2026-12-13: ログ調査のスタック（約 5 分）とサイト（約 3 分半）を deploy した。Basic 認証の値は乱数で作って KeyValueStore に入れ、値はリポジトリの外に置いた。本番で確かめたこと:
+  - 守り: 認証なしは 401、API の GET は 405、別のオリジンからの POST は 403。お試しのページと軽量モードは今までどおり動く
+  - デモの問いは 34 秒で、筋書きどおりの答え（14:10 の checkout:43 のデプロイ → 決済チーム）が出た。最初の文字まで約 11 秒。SQL は 4 往復で 7 本（同じターンに 2 本ずつ呼ぶ）
+  - `jp.` の推論プロファイルは Harness で使えた。中継の Lambda の権限、CloudFront 経由の POST とストリーミングも動いた。Gateway の結果は、query_logs の JSON がそのまま文字で届く（行数と時間を出せた）
+  - 裏の Runtime の名前は `harness_duckdb_log_agent-…` で、中継の Lambda の許可先と合う
+  - 次: モデルが年を 2024 年と思い込み、1 往復むだにした（問いかシステムプロンプトに年を入れる）。答えに Markdown の `**` が出る（ページはそのまま表示する）。トークンの表示がキャッシュの分を数えていない
+- 残り: スマホの実機での確認、エージェントの問いとシステムプロンプトを詰める、デモの画面を録る
