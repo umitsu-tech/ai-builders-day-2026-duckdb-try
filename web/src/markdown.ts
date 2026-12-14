@@ -5,7 +5,7 @@
 // 太字（**）、コード（`）。表などそれ以外は、書いたままの文字で出す。
 
 const BULLET = /^\s*(?:[-*+]\s+|・\s*)(.*)$/;
-const NUMBERED = /^\s*\d+[.)]\s+(.*)$/;
+const NUMBERED = /^\s*(\d+)[.)]\s+(.*)$/;
 const HEADING = /^\s*#{1,6}\s+(.*)$/;
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const FENCE = /^\s*```/;
@@ -18,9 +18,8 @@ function inline(text: string): Node[] {
     .filter(Boolean)
     .map((part) => {
       if (part.length > 4 && part.startsWith('**') && part.endsWith('**')) {
-        const strong = document.createElement('strong');
-        strong.textContent = part.slice(2, -2);
-        return strong;
+        // 太字の中のコード（**`checkout:43` の変更**）も要素にする。中に ** は無いので、ここで止まる
+        return element('strong', inline(part.slice(2, -2)));
       }
       if (part.length > 2 && part.startsWith('`') && part.endsWith('`')) {
         const code = document.createElement('code');
@@ -64,8 +63,9 @@ export function renderMarkdown(text: string): Node[] {
       code = [];
       continue;
     }
+    // 空行は段落を閉じる。箇条書きは閉じない（「1. A」「空行」「2. B」を 1 つのリストにするため）
     if (!line.trim()) {
-      close();
+      para = undefined;
       continue;
     }
     if (RULE.test(line)) {
@@ -85,10 +85,12 @@ export function renderMarkdown(text: string): Node[] {
       const tag = bullet ? 'UL' : 'OL';
       if (list?.tagName !== tag) {
         list = document.createElement(tag);
+        // 間に別のものが挟まって番号付きのリストが分かれても、元の番号から数える
+        if (numbered && numbered[1] !== '1') (list as HTMLOListElement).start = Number(numbered[1]);
         out.push(list);
       }
       para = undefined;
-      list.append(element('li', inline((bullet ?? numbered)![1])));
+      list.append(element('li', inline(bullet ? bullet[1] : numbered![2])));
       continue;
     }
     list = undefined;
