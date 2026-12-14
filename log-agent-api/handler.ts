@@ -9,8 +9,9 @@
  * Harness のイベントを、1 行に 1 つの JSON（NDJSON）にして、出たそばから流す（Lambda の応答のストリーミング）。
  *   {"type":"tool","id":"...","sql":"..."}            エージェントが query_logs を呼んだ（id は呼び出しごとの ID）
  *   {"type":"result","id":"...","rows":3,"ms":123}    その結果（error のときは "error"）
- *   {"type":"text","text":"..."}                      答えの文字（少しずつ届く）
- *   {"type":"usage","input":1234,"output":567}        トークンの数
+ *   {"type":"text","text":"..."}                      答えの文字（Markdown。少しずつ届く）
+ *   {"type":"usage","input":1234,"output":567,"cacheRead":1000,"cacheWrite":200}
+ *                                                     トークンの数。input はキャッシュに読んだ分・書いた分を含む
  *   {"type":"done","reason":"end_turn"} / {"type":"error","message":"..."}
  */
 import { randomUUID } from 'node:crypto';
@@ -115,8 +116,14 @@ export const handler = awslambda.streamifyResponse(async (event, responseStream)
     // 呼び出しと結果は、呼び出しの ID（toolUseId）でページが対応させる（同じターンで何本も呼ぶことがあるため）
     const toolInputs = new Map<number, { id?: string; input: string }>();
     const toolResults = new Map<number, { id?: string; text: string }>();
-    const usage = { input: 0, output: 0 };
+    // Harness の usage の inputTokens には、プロンプトのキャッシュに読んだ分・書いた分が入らない。
+    // モデルに渡した入力の全体を出すため、3 つを足す（内訳も送る）
+    const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     let reason = '';
+    // 答えの文字は、モデルを呼ぶたび（「調べます」→ 道具 → 答え）に別のかたまりで届く。そのままつなぐと、
+    // 前の文の後ろに箇条書きの「- 」が続いて Markdown として読めないので、かたまりの間に空行を入れる
+    let inText = false;
+    let breakBeforeText = false;
     for await (const ev of res.stream ?? []) {
       if (ev.contentBlockStart) {
         const { contentBlockIndex: i = -1, start } = ev.contentBlockStart;
@@ -124,7 +131,11 @@ export const handler = awslambda.streamifyResponse(async (event, responseStream)
         if (start?.toolResult) toolResults.set(i, { id: start.toolResult.toolUseId, text: '' });
       } else if (ev.contentBlockDelta) {
         const { contentBlockIndex: i = -1, delta } = ev.contentBlockDelta;
-        if (delta?.text) send({ type: 'text', text: delta.text });
+        if (delta?.text) {
+          send({ type: 'text', text: breakBeforeText ? `\n\n${delta.text}` : delta.text });
+          inText = true;
+          breakBeforeText = false;
+        }
         const use = toolInputs.get(i);
         if (delta?.toolUse && use) use.input += delta.toolUse.input ?? '';
         const result = toolResults.get(i);
@@ -135,6 +146,10 @@ export const handler = awslambda.streamifyResponse(async (event, responseStream)
         }
       } else if (ev.contentBlockStop) {
         const i = ev.contentBlockStop.contentBlockIndex ?? -1;
+        if (inText) {
+          inText = false;
+          breakBeforeText = true;
+        }
         const use = toolInputs.get(i);
         if (use) {
           let sql = use.input;
@@ -154,8 +169,11 @@ export const handler = awslambda.streamifyResponse(async (event, responseStream)
       } else if (ev.messageStop) {
         reason = ev.messageStop.stopReason ?? reason;
       } else if (ev.metadata?.usage) {
-        usage.input += ev.metadata.usage.inputTokens ?? 0;
-        usage.output += ev.metadata.usage.outputTokens ?? 0;
+        const u = ev.metadata.usage;
+        usage.cacheRead += u.cacheReadInputTokens ?? 0;
+        usage.cacheWrite += u.cacheWriteInputTokens ?? 0;
+        usage.input += (u.inputTokens ?? 0) + (u.cacheReadInputTokens ?? 0) + (u.cacheWriteInputTokens ?? 0);
+        usage.output += u.outputTokens ?? 0;
       } else if (ev.runtimeClientError || ev.internalServerException || ev.validationException) {
         const err = ev.runtimeClientError ?? ev.internalServerException ?? ev.validationException;
         send({ type: 'error', message: String(err?.message ?? 'エージェントでエラーが起きました').slice(0, 500) });

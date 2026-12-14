@@ -88,10 +88,46 @@
   min-height: 3em;
 }
 
-/* 答えは箇条書きのテキストで届くので、改行をそのまま見せる */
-.agent-text {
-  margin: 0;
+/* 答えは Markdown を要素にして出す（web/src/markdown.ts）。会場の画面で読めるよう、すき間は詰めすぎない */
+.agent-text > :first-child {
+  margin-top: 0;
+}
+
+.agent-text > :last-child {
+  margin-bottom: 0;
+}
+
+.agent-text p,
+.agent-text ul,
+.agent-text ol {
+  margin: 0 0 8px;
+}
+
+.agent-text ul,
+.agent-text ol {
+  padding-left: 1.4em;
+}
+
+.agent-text li + li {
+  margin-top: 4px;
+}
+
+.agent-text code {
+  font-family: var(--mono);
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+.agent-text pre {
+  margin: 0 0 8px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.agent-text hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 8px 0;
 }
 
 .agent-error,
