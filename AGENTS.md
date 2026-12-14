@@ -58,7 +58,9 @@ uv run examples/log-agent/agent.py --sql "FROM owners"   # ログ調査の手元
 - このアカウントの Bedrock では `jp.anthropic.claude-sonnet-5-5` は使えなかった（AccessDenied）。手元の例の既定は `jp.anthropic.claude-sonnet-4-6`
 - `vite preview` は Range のリクエストにも gzip で丸ごと返すことがあるので、手元の確認は `npm run preview`（`scripts/serve.mjs`）を使う
 - 手元の AWS CLI（2.32）には `bedrock-agentcore-control get-harness` が無い。Harness の属性（裏の Runtime の ARN など）は `aws cloudcontrol get-resource --type-name AWS::BedrockAgentCore::Harness --identifier <Harness の ARN>` で読める
-- Harness はプロンプトのキャッシュを使う。usage の `inputTokens` にはキャッシュの分（`cacheReadInputTokens`・`cacheWriteInputTokens`）が入らない
+- Harness はプロンプトのキャッシュを使う。usage の `inputTokens` にはキャッシュの分（`cacheReadInputTokens`・`cacheWriteInputTokens`）が入らない。中継の Lambda で 3 つを足して入力として出し、内訳も送る
+- エージェントの答え（Markdown）は `web/src/markdown.ts` で要素に組んで出す。モデルの出力を innerHTML に入れない
+- ログ調査のサンプルは 2026-12-18 09:00〜18:00（日本時間）の分。システムプロンプトにこの期間を書いている（`shared/log_agent.json`）
 
 ## 現在の状況
 
@@ -88,4 +90,11 @@ uv run examples/log-agent/agent.py --sql "FROM owners"   # ログ調査の手元
   - `jp.` の推論プロファイルは Harness で使えた。中継の Lambda の権限、CloudFront 経由の POST とストリーミングも動いた。Gateway の結果は、query_logs の JSON がそのまま文字で届く（行数と時間を出せた）
   - 裏の Runtime の名前は `harness_duckdb_log_agent-…` で、中継の Lambda の許可先と合う
   - 次: モデルが年を 2024 年と思い込み、1 往復むだにした（問いかシステムプロンプトに年を入れる）。答えに Markdown の `**` が出る（ページはそのまま表示する）。トークンの表示がキャッシュの分を数えていない
+- 2026-12-14: Issue #11 の 3 つを直した（PR #12）。Codex のレビュー（P2 が 1 件・P3 が 2 件）も直した。deploy はまだ
+  - 年の取り違え: システムプロンプトにログの期間と「年の無い日付（12/18 など）はこの日として読む」を書いた。中継の Lambda で今日の日付を添える案は、12/18 より前に試すと去年の日付と読まれるおそれがあるので採らなかった
+  - Markdown の記号: ページで表示する。ライブラリは足さず、箇条書き・番号付き・見出し・太字・コード・コードのかたまり・区切り線だけを要素にする。答えの文字はモデルを呼ぶたびに別のかたまりで届くので、中継の Lambda でかたまりの間に空行を入れる（前の文に「- 」がつながると箇条書きにならない）
+  - トークン数: 入力にキャッシュの読み書きの分を足し、「入力 24,310（うちキャッシュの読み 17,520・書き 6,780）」のように出す
+  - 手元では、API の応答を手で作ったイベントに差し替えて表示を確かめた（HTML のタグは文字のまま出る）。README の画像も同じやり方で撮り直した
+  - `cdk diff` は AWS のセッションが切れていて流していない。main とこのブランチを仮のアカウント ID で `cdk synth` して比べると、変わるのはログ調査の Harness の `SystemPrompt`、サイトの中継の Lambda のコード、`/agent/` のページのファイル（`agent/index.html` と `assets/agent-*`）だけ。証明書のスタックは変わらない
+  - 次: `cdk diff` を人が確かめてから deploy（ログ調査 → サイト）→ 本番で同じ問いを流し、年の取り違えが無いこと・記号が出ないこと・トークン数を確かめる → スライドの答えの画面を撮り直す
 - 残り: スマホの実機での確認、エージェントの問いとシステムプロンプトを詰める、デモの画面を録る

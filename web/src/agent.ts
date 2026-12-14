@@ -4,12 +4,13 @@
 import './style.css';
 import './agent.css';
 import agent from '../../shared/log_agent.json';
+import { renderMarkdown } from './markdown';
 
 type AgentEvent =
   | { type: 'tool'; id?: string; sql: string }
   | { type: 'result'; id?: string; rows?: number; ms?: number; error?: string }
   | { type: 'text'; text: string }
-  | { type: 'usage'; input: number; output: number }
+  | { type: 'usage'; input: number; output: number; cacheRead?: number; cacheWrite?: number }
   | { type: 'done'; reason: string }
   | { type: 'error'; message: string }
   | { type: 'ping' };
@@ -46,6 +47,14 @@ function addStep(sql: string): HTMLElement {
   li.append(pre, result);
   steps.append(li);
   return result;
+}
+
+/** 入力はキャッシュに読んだ分・書いた分を含む数。内訳はかっこに出す */
+function formatUsage(u: Extract<AgentEvent, { type: 'usage' }>): string {
+  const n = (v: number) => v.toLocaleString();
+  const cached = [u.cacheRead ? `読み ${n(u.cacheRead)}` : '', u.cacheWrite ? `書き ${n(u.cacheWrite)}` : ''].filter(Boolean);
+  const detail = cached.length ? `（うちキャッシュの${cached.join('・')}）` : '';
+  return `トークン: 入力 ${n(u.input)}${detail}・出力 ${n(u.output)}`;
 }
 
 function showError(message: string): void {
@@ -91,9 +100,11 @@ async function ask(q: string): Promise<void> {
   steps.replaceChildren();
   answer.replaceChildren();
   usage.textContent = '';
-  const answerText = document.createElement('p');
+  // 答えは Markdown で少しずつ届く。届いた分をまとめて持ち、届くたびに組み直す（太字の ** が閉じるまでは文字のまま見える）
+  const answerText = document.createElement('div');
   answerText.className = 'agent-text';
   answer.append(answerText);
+  let text = '';
 
   const started = performance.now();
   const seconds = () => Math.round((performance.now() - started) / 1000);
@@ -121,10 +132,11 @@ async function ask(q: string): Promise<void> {
           break;
         }
         case 'text':
-          answerText.textContent += ev.text;
+          text += ev.text;
+          answerText.replaceChildren(...renderMarkdown(text));
           break;
         case 'usage':
-          usage.textContent = `トークン: 入力 ${ev.input.toLocaleString()}・出力 ${ev.output.toLocaleString()}`;
+          usage.textContent = formatUsage(ev);
           break;
         case 'done':
           if (STOP_REASONS[ev.reason]) {

@@ -204,7 +204,7 @@ AWS 版は、AgentCore Gateway（受け口は IAM 認証）の Lambda ターゲ�
 
 ![エージェントのページ](docs/img/log-agent-page.png)
 
-（画像は手元で撮ったものです。Harness の応答だけを作り物にし、中継の Lambda とページは本物を動かしました。）
+（画像は手元で撮ったものです。ページが受け取る応答（中継の Lambda が流すイベント）を作り物にし、ページは本物を動かしました。）
 
 ```text
 ブラウザ（/agent/）→ CloudFront（CloudFront Functions の Basic 認証、OAC）
@@ -216,7 +216,7 @@ AWS 版は、AgentCore Gateway（受け口は IAM 認証）の Lambda ターゲ�
 | --- | --- |
 | `shared/log_agent.json` | 問い・システムプロンプト・モデル。Harness と手元の例の両方が使う |
 | `log-agent-api/handler.ts` | 中継の Lambda。問いだけを受け取って Harness を呼び、途中経過を 1 行に 1 つの JSON で流す |
-| `web/agent/`・`web/src/agent.ts` | ページ |
+| `web/agent/`・`web/src/agent.ts` | ページ。答えの Markdown は `web/src/markdown.ts` で要素にする（innerHTML は使わない） |
 | `infra/lib/log-mcp-stack.ts` | Harness と実行ロール。Harness の ARN を SSM のパラメーターに書く |
 | `infra/lib/site-stack.ts` | 中継の Lambda、Basic 認証（KeyValueStore と CloudFront Functions）、`/agent/` のビヘイビア |
 
