@@ -60,6 +60,13 @@
   margin-bottom: 12px;
 }
 
+/* SQL の上に出す、エージェントの一言（何をしているか） */
+.agent-step-note {
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
 /* エージェントが書いた SQL。長い行は横に送らず折り返す（会場の画面で全部見えるように） */
 .agent-steps pre {
   margin: 0;

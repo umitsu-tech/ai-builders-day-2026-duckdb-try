@@ -23,10 +23,12 @@
     <main class="layout">
       <section id="terminal" class="terminal" aria-label="DuckDB の画面">
         <div id="log" class="log" aria-live="polite">
-          <!-- 準備（約 8 秒）を待つあいだに読んでもらう、データの概要。準備のあとも、列の名前を見返せるよう残す -->
-          <section class="intro" aria-labelledby="intro-title">
-            <p class="intro-label">これから触るデータ</p>
-            <h2 id="intro-title">米国の沿岸の船の位置（2025-06-30 の 1 日分）</h2>
+          <!-- データの概要。見出しだけ出して中身は畳んでおき、押すと開く（スマホとスライドの iframe で、ボタンと結果を上に出すため。データの説明は発表のスライドでする） -->
+          <details class="intro">
+            <summary>
+              <span class="intro-label">これから触るデータ</span>
+              <span class="intro-title">米国の沿岸の船の位置（2025-06-30 の 1 日分）</span>
+            </summary>
             <!-- 日本語の文の途中で改行すると空白が入るので、1 つの段落は 1 行に書く -->
             <p>AIS は、船が自分の位置や速さを数秒〜数分おきに電波で発信する仕組みです。</p>
             <ul class="facts">
@@ -49,7 +51,7 @@
                 <dt>lat, lon</dt><dd>緯度・経度</dd>
               </dl>
             </details>
-          </section>
+          </details>
         </div>
         <form id="prompt" class="prompt">
           <label for="sql" class="ps">D</label>

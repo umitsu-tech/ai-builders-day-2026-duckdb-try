@@ -137,15 +137,20 @@ a {
   margin: 6px 0 0;
 }
 
+/* 見出し。押すと開く。ラベルと題を 1 つの行に並べ、狭い画面では題が次の行に回る */
+.intro > summary {
+  cursor: pointer;
+}
+
 .intro .intro-label {
-  margin: 0;
+  margin-right: 6px;
   font-size: 0.7rem;
   color: var(--dim);
 }
 
-.intro h2 {
-  margin: 0;
-  font-size: 0.95rem;
+.intro .intro-title {
+  font-size: 0.85rem;
+  font-weight: bold;
   line-height: 1.4;
 }
 

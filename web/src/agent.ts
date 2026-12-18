@@ -37,8 +37,15 @@ function setStatus(text: string, state: 'ready' | 'loading' | 'failed'): void {
   status.dataset.state = state;
 }
 
-function addStep(sql: string): HTMLElement {
+/** SQL を 1 本足す。note は、エージェントがその SQL の直前に書いた一言（何をしているか）。無ければ出さない */
+function addStep(sql: string, note: string): HTMLElement {
   const li = document.createElement('li');
+  if (note) {
+    const p = document.createElement('p');
+    p.className = 'agent-step-note';
+    p.textContent = note;
+    li.append(p);
+  }
   const pre = document.createElement('pre');
   pre.textContent = sql;
   const result = document.createElement('p');
@@ -100,7 +107,9 @@ async function ask(q: string): Promise<void> {
   steps.replaceChildren();
   answer.replaceChildren();
   usage.textContent = '';
-  // 答えは Markdown で少しずつ届く。届いた分をまとめて持ち、届くたびに組み直す（太字の ** が閉じるまでは文字のまま見える）
+  // 答えは Markdown で少しずつ届く。届いた分をまとめて持ち、届くたびに組み直す（太字の ** が閉じるまでは文字のまま見える）。
+  // 次の SQL が届いたら、それまでの文はその SQL の一言（何をしているか）なので、答えの欄から SQL の見出しへ移す。
+  // 最後の SQL のあとに届いた文だけが答えとして残る（Issue #14）
   const answerText = document.createElement('div');
   answerText.className = 'agent-text';
   answer.append(answerText);
@@ -119,9 +128,14 @@ async function ask(q: string): Promise<void> {
     if (!res.ok || !res.body) throw new Error(`API が ${res.status} を返しました`);
     for await (const ev of readLines(res.body)) {
       switch (ev.type) {
-        case 'tool':
-          pending.set(ev.id ?? '', addStep(ev.sql));
+        case 'tool': {
+          // 一言は文字のまま出すので、太字の ** は外す
+          const note = text.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+          text = '';
+          answerText.replaceChildren();
+          pending.set(ev.id ?? '', addStep(ev.sql, note));
           break;
+        }
         case 'result': {
           const line = pending.get(ev.id ?? '');
           if (line) {
